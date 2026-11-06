@@ -1,0 +1,663 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Chrome-10B 训练稳定性 | T2A 1B 后期发散复盘与监控手册</title>
+<style>
+  :root {
+    --bg: #0b1020;
+    --border: rgba(148, 163, 184, 0.18);
+    --text: #e8eefc;
+    --muted: #9aa8c7;
+    --primary: #6ea8ff;
+    --accent: #7cf0c4;
+    --warn: #ffc857;
+    --danger: #ff7b72;
+    --purple: #c4a0ff;
+    --orange: #ff8a4c;
+    --shadow: 0 18px 50px rgba(0,0,0,.35);
+    --radius: 18px;
+    --max: 1180px;
+    --mono: ui-monospace, "Cascadia Code", "SF Mono", Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+    background:
+      radial-gradient(1200px 600px at 10% -10%, rgba(255,123,114,.14), transparent 55%),
+      radial-gradient(900px 500px at 90% 0%, rgba(110,168,255,.12), transparent 50%),
+      radial-gradient(800px 600px at 50% 100%, rgba(124,240,196,.08), transparent 55%),
+      var(--bg);
+    color: var(--text);
+    line-height: 1.75;
+  }
+  a { color: var(--primary); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .wrap { max-width: var(--max); margin: 0 auto; padding: 28px 20px 80px; }
+  .hero {
+    position: relative; overflow: hidden;
+    border: 1px solid var(--border);
+    background: linear-gradient(145deg, rgba(22,31,56,.95), rgba(17,24,45,.92));
+    border-radius: 28px; padding: 36px 34px 30px;
+    box-shadow: var(--shadow); margin-bottom: 28px;
+  }
+  .hero::before {
+    content: ""; position: absolute; inset: -40% auto auto 55%;
+    width: 420px; height: 420px;
+    background: radial-gradient(circle, rgba(255,123,114,.2), transparent 65%);
+    pointer-events: none;
+  }
+  .badge-row { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 16px; }
+  .badge {
+    display: inline-flex; font-size: 12px; padding: 6px 12px; border-radius: 999px;
+    border: 1px solid var(--border); background: rgba(255,255,255,.04); color: var(--muted);
+  }
+  .badge strong { color: var(--orange); font-weight: 700; }
+  h1 { margin: 0 0 12px; font-size: clamp(1.45rem, 2.5vw, 2.2rem); line-height: 1.25; letter-spacing: -.02em; }
+  .subtitle { color: var(--muted); font-size: 1.02rem; max-width: 980px; margin: 0 0 18px; }
+  .meta-grid {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+    gap: 12px; margin-top: 18px;
+  }
+  .meta-item {
+    background: rgba(255,255,255,.03); border: 1px solid var(--border);
+    border-radius: 14px; padding: 12px 14px;
+  }
+  .meta-item .k { color: var(--muted); font-size: 12px; margin-bottom: 4px; }
+  .meta-item .v { font-weight: 650; font-size: 14px; }
+  nav.toc {
+    position: sticky; top: 12px; z-index: 20; backdrop-filter: blur(14px);
+    background: rgba(11,16,32,.72); border: 1px solid var(--border);
+    border-radius: 999px; padding: 10px; margin-bottom: 28px;
+    overflow-x: auto; white-space: nowrap;
+  }
+  nav.toc a {
+    display: inline-block; color: var(--muted); padding: 8px 14px;
+    border-radius: 999px; font-size: 13px; text-decoration: none;
+  }
+  nav.toc a:hover { color: var(--text); background: rgba(255,255,255,.05); }
+  .section {
+    margin-bottom: 26px; border: 1px solid var(--border);
+    background: linear-gradient(180deg, rgba(22,31,56,.92), rgba(18,26,47,.92));
+    border-radius: var(--radius); padding: 26px 24px; box-shadow: var(--shadow);
+  }
+  .section h2 {
+    margin: 0 0 14px; font-size: 1.35rem;
+    display: flex; align-items: center; gap: 10px;
+  }
+  .section h2 .num {
+    width: 34px; height: 34px; border-radius: 10px;
+    display: inline-flex; align-items: center; justify-content: center;
+    background: linear-gradient(135deg, rgba(255,123,114,.28), rgba(110,168,255,.15));
+    border: 1px solid var(--border); color: var(--orange); font-size: 14px; font-weight: 800;
+  }
+  h3 { margin: 22px 0 10px; font-size: 1.08rem; color: #dce7ff; }
+  h4 { margin: 16px 0 8px; color: var(--accent); font-size: .98rem; }
+  p { margin: 0 0 12px; color: #d7e0f5; }
+  ul, ol { margin: 0 0 14px; padding-left: 1.25rem; color: #d7e0f5; }
+  li { margin: 6px 0; }
+  .dim { color: var(--muted); font-size: 14px; }
+  .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 14px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 14px; }
+  @media (max-width: 880px) {
+    .grid-2, .grid-3 { grid-template-columns: 1fr; }
+    nav.toc { border-radius: 16px; white-space: normal; }
+  }
+  .card {
+    background: rgba(255,255,255,.03); border: 1px solid var(--border);
+    border-radius: 16px; padding: 16px;
+  }
+  .card h4 { margin-top: 0; }
+  .callout {
+    border-left: 4px solid var(--primary); background: rgba(110,168,255,.08);
+    border-radius: 0 14px 14px 0; padding: 14px 16px; margin: 14px 0;
+  }
+  .callout.good { border-left-color: var(--accent); background: rgba(124,240,196,.08); }
+  .callout.warn { border-left-color: var(--warn); background: rgba(255,200,87,.08); }
+  .callout.danger { border-left-color: var(--danger); background: rgba(255,123,114,.08); }
+  .callout.orange { border-left-color: var(--orange); background: rgba(255,138,76,.1); }
+  .callout .title { font-weight: 750; margin-bottom: 6px; color: var(--text); }
+  .callout p:last-child, .callout ul:last-child { margin-bottom: 0; }
+  table {
+    width: 100%; border-collapse: collapse; font-size: 13.5px;
+    margin: 12px 0 16px; overflow: hidden; border-radius: 14px; border: 1px solid var(--border);
+  }
+  th, td {
+    border-bottom: 1px solid var(--border); padding: 10px 12px;
+    text-align: left; vertical-align: top;
+  }
+  th { background: rgba(255,138,76,.12); color: #ffe0cc; font-weight: 700; white-space: nowrap; }
+  tr:last-child td { border-bottom: none; }
+  td.num, th.num { text-align: right; font-family: var(--mono); white-space: nowrap; }
+  td.hot { color: var(--danger); font-weight: 750; }
+  td.warm { color: var(--warn); font-weight: 700; }
+  td.ok { color: var(--accent); }
+  code, .mono {
+    font-family: var(--mono); font-size: .9em;
+    background: rgba(255,255,255,.05); border: 1px solid var(--border);
+    padding: 1px 6px; border-radius: 5px; color: #b9d4ff;
+  }
+  pre {
+    font-family: var(--mono); font-size: 12.5px; line-height: 1.55;
+    background: #0a0f1c; border: 1px solid var(--border);
+    border-radius: 14px; padding: 14px 16px; overflow-x: auto;
+    color: #c8d6f0; margin: 10px 0 16px;
+  }
+  pre code { background: none; border: none; padding: 0; color: inherit; }
+  .tag {
+    display: inline-block; font-size: 11px; font-weight: 700;
+    padding: 2px 8px; border-radius: 999px; margin-right: 4px; border: 1px solid var(--border);
+  }
+  .tag.g { color: var(--accent); background: rgba(124,240,196,.1); }
+  .tag.b { color: var(--primary); background: rgba(110,168,255,.1); }
+  .tag.w { color: var(--warn); background: rgba(255,200,87,.1); }
+  .tag.o { color: var(--orange); background: rgba(255,138,76,.12); }
+  .tag.d { color: var(--danger); background: rgba(255,123,114,.1); }
+  .kpi {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 10px; margin: 12px 0 18px;
+  }
+  .kpi .item {
+    background: rgba(255,255,255,.03); border: 1px solid var(--border);
+    border-radius: 14px; padding: 12px; text-align: center;
+  }
+  .kpi .n { font-size: 1.2rem; font-weight: 800; color: var(--orange); letter-spacing: -.02em; }
+  .kpi .l { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .flow {
+    font-family: var(--mono); font-size: 12.5px; line-height: 1.8;
+    background: #0a0f1c; border: 1px solid var(--border);
+    border-radius: 14px; padding: 14px 16px; color: #c8d6f0;
+    overflow-x: auto; margin: 10px 0 16px; white-space: pre;
+  }
+  .flow .hi { color: var(--accent); }
+  .flow .mid { color: var(--warn); }
+  .flow .o { color: var(--orange); }
+  .flow .d { color: var(--danger); }
+  .fig {
+    background: rgba(255,255,255,.025);
+    border: 1px solid var(--border);
+    border-radius: 16px; padding: 16px 14px 12px;
+    margin: 12px 0 18px; overflow-x: auto;
+  }
+  .fig img { width: 100%; max-width: 1100px; display: block; margin: 0 auto; border-radius: 12px; border: 1px solid var(--border); }
+  .fig .fig-title { font-size: 13px; color: var(--muted); margin: 12px 4px 0; line-height: 1.55; }
+  .qa { border: 1px solid var(--border); border-radius: 14px; padding: 14px 16px; margin: 10px 0; background: rgba(255,255,255,.025); }
+  .qa .q { font-weight: 750; color: #ffe0cc; margin-bottom: 6px; }
+  .qa .a { color: #d7e0f5; }
+  .qa .a p:last-child, .qa .a ul:last-child { margin-bottom: 0; }
+  .src { font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
+  footer {
+    margin-top: 12px; color: var(--muted); font-size: 13px;
+    border-top: 1px solid var(--border); padding-top: 18px;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="hero">
+    <div class="badge-row">
+      <span class="badge"><strong>Chrome-10B</strong></span>
+      <span class="badge">S2 消融基线 · <strong>t2a_1b</strong></span>
+      <span class="badge">run <strong>20261102_155825</strong> · 100k 步 · 8×GPU FSDP</span>
+      <span class="badge">复盘日期 2026-11-05</span>
+    </div>
+    <h1>训练稳定性：T2A 1B 后期发散复盘与监控手册</h1>
+    <p class="subtitle">
+      1B 基线在 94k 步后梯度范数失控（从 0.03 涨到 17），loss 和 val 同时回升。本页按「现象 → 证据 → 机理 → 修复 → 监控」
+      记录完整定位过程，并把这次沉淀下来的诊断工具、日志指标和告警阈值写成手册，供后续 1B 消融和 10B 续训使用。
+      所有数字都来自 <code>outputs/train/t2a_1b/20261102_155825/</code> 的 <code>log.jsonl</code>、step_100000 的
+      <code>model / ema.safetensors</code> 和 <code>optimizer.pt</code>，以及 10B 各阶段 checkpoint；标<span class="tag w">推断</span>的是机理解释，没有单独做实验验证。
+    </p>
+    <div class="meta-grid">
+      <div class="meta-item"><div class="k">症状</div><div class="v">grad_norm 94k 后指数爆炸，val loss 回升</div></div>
+      <div class="meta-item"><div class="k">梯度在哪</div><div class="v">99.96% 在 final_layer.audio_out.weight</div></div>
+      <div class="meta-item"><div class="k">病灶</div><div class="v">σ→1 时 AdaLN 调制涨到 ~400</div></div>
+      <div class="meta-item"><div class="k">主因</div><div class="v">恒定 lr 2e-4 ＋ 低分辨率时间嵌入</div></div>
+      <div class="meta-item"><div class="k">最早可报警</div><div class="v">66k（2× 最低值）/ 77k（3×）</div></div>
+      <div class="meta-item"><div class="k">10B 状态</div><div class="v">稳定，但同一指标在续训中缓慢上涨</div></div>
+    </div>
+  </header>
+
+  <nav class="toc">
+    <a href="#symptom">01 现象</a>
+    <a href="#tldr">02 结论速览</a>
+    <a href="#evidence">03 证据链</a>
+    <a href="#mechanism">04 机理</a>
+    <a href="#misread">05 常见误读</a>
+    <a href="#tenb" style="color:var(--warn);font-weight:750">06 10B 预警</a>
+    <a href="#fix">07 修复方案</a>
+    <a href="#monitor" style="color:var(--accent);font-weight:750">08 新增监控与工具</a>
+    <a href="#runbook">09 告警手册</a>
+    <a href="#cmd">10 命令</a>
+    <a href="#limits">11 局限与待办</a>
+  </nav>
+
+  <!-- ========== 01 ========== -->
+  <section class="section" id="symptom">
+    <h2><span class="num">01</span>现象</h2>
+    <div class="fig">
+      <img src="assets/t2a_1b_train_curves.png" alt="t2a_1b 训练曲线" />
+      <p class="fig-title">
+        图 1 · 训练面板。<code>train/grad_norm</code> 和 <code>train/gn/adaln</code> 在约 40k 步见底后缓慢回升，90k 后急剧上翘；
+        <code>train/loss</code> 在 95k 附近开始回升。<code>train/fill</code>（packing 填充率）全程稳定在 0.975 左右，<code>gn/condition_proj</code> 持续下降，说明数据和文本条件路径都正常。
+      </p>
+    </div>
+    <div class="fig">
+      <img src="assets/t2a_1b_val_curves.png" alt="t2a_1b 验证曲线" />
+      <p class="fig-title">图 2 · 验证面板。5 个数据源的 val loss 在 95k 后同步回升，属于全局失稳，与具体数据源无关。</p>
+    </div>
+
+    <h3>时间线（log.jsonl，10 条记录滑动中位数）</h3>
+    <table>
+      <thead><tr><th class="num">step</th><th class="num">grad_norm</th><th class="num">gn/adaln</th><th class="num">gn/condition_proj</th><th class="num">train loss</th><th class="num">val loss</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td class="num">2,000</td><td class="num">0.165</td><td class="num">0.0155</td><td class="num">0.0081</td><td class="num">0.308</td><td class="num">—</td><td>warmup 结束，lr = 2e-4 恒定</td></tr>
+        <tr><td class="num">38,080</td><td class="num ok">0.032</td><td class="num">0.0044</td><td class="num">0.0022</td><td class="num">0.263</td><td class="num">0.272</td><td>grad_norm 全程最低点，loss 进入平台期</td></tr>
+        <tr><td class="num">66,380</td><td class="num warm">0.064</td><td class="num">0.0060</td><td class="num">0.0017</td><td class="num">0.263</td><td class="num">0.270</td><td>超过最低值 2×</td></tr>
+        <tr><td class="num">76,740</td><td class="num warm">0.096</td><td class="num">0.0071</td><td class="num">0.0014</td><td class="num">0.260</td><td class="num">0.269</td><td>超过最低值 3×（新告警阈值，比爆炸早 17k 步）</td></tr>
+        <tr><td class="num">86,000</td><td class="num">0.166</td><td class="num">0.0069</td><td class="num">0.0017</td><td class="num">0.258</td><td class="num ok">0.2682</td><td><strong>val 最好成绩</strong></td></tr>
+        <tr><td class="num">89,820</td><td class="num hot">0.32</td><td class="num">0.0115</td><td class="num">0.0014</td><td class="num">0.261</td><td class="num">0.2685</td><td>超过最低值 10×</td></tr>
+        <tr><td class="num">94,120</td><td class="num hot">0.99</td><td class="num">0.036</td><td class="num">0.0016</td><td class="num">0.260</td><td class="num">0.2688</td><td>超过 30×，开始触发 <code>grad_clip=1.0</code></td></tr>
+        <tr><td class="num">98,000</td><td class="num hot">11.4</td><td class="num">0.263</td><td class="num">0.0016</td><td class="num">0.265</td><td class="num">0.2720</td><td>loss / val 明显回升</td></tr>
+        <tr><td class="num">100,000</td><td class="num hot">13.3</td><td class="num">0.243</td><td class="num">0.0027</td><td class="num">0.267</td><td class="num">0.2736</td><td>结束（max_steps）</td></tr>
+      </tbody>
+    </table>
+    <p class="dim">注：<code>grad_norm</code> 记录的是裁剪<strong>前</strong>的全局范数（<code>trainer.py</code> 先算范数再按 <code>grad_clip</code> 缩放）。</p>
+  </section>
+
+  <!-- ========== 02 ========== -->
+  <section class="section" id="tldr">
+    <h2><span class="num">02</span>结论速览</h2>
+    <div class="callout danger">
+      <div class="title">一句话</div>
+      <p>
+        这不是数据问题，也不是 adaLN 本身的问题。问题出在<strong>高噪声端（σ &gt; 0.8，即 t = 1 − σ &lt; 0.2）</strong>：
+        在恒定学习率 2e-4 下，时间嵌入和所有层的 AdaLN 调制在这一段慢慢膨胀到几百。巨大的激活被送进输出头
+        <code>final_layer.audio_out</code>，输出头的梯度从约 40k 步开始加速增长，94k 步后失控。
+      </p>
+    </div>
+    <div class="kpi">
+      <div class="item"><div class="n">99.96%</div><div class="l">Adam 二阶矩能量落在 audio_out.weight（1536×32）</div></div>
+      <div class="item"><div class="n">409 / 2.5</div><div class="l">final max|shift| 在 t=0 与 t=0.5 处的值</div></div>
+      <div class="item"><div class="n">161×</div><div class="l">1B 的 t=0 / t=0.5 比值（10B@100k 为 6.4×）</div></div>
+      <div class="item"><div class="n">2×</div><div class="l">1B 与 10B 的 lr 之比（2e-4 对 1e-4）</div></div>
+      <div class="item"><div class="n">0.2682</div><div class="l">可用于消融对比的 1B 基线 val（86k 步）</div></div>
+    </div>
+    <div class="grid-2">
+      <div class="card">
+        <h4>主要成因</h4>
+        <ul>
+          <li><span class="tag d">确定</span>恒定 lr 2e-4，没有衰减；loss 在 40k 步就进入平台期，此后梯度范数开始回升。</li>
+          <li><span class="tag d">确定</span>t ∈ [0, 1] 直接送进最大周期为 10⁴ 的正弦编码，所有相位都不超过 1 rad，时间嵌入在 t 上的分辨率很低（沿用 H3 约定）。</li>
+          <li><span class="tag w">推断</span><code>flow.shift=3</code> 让 σ≈1 的采样密度是均匀采样的 3 倍，而这一段的残余误差最大，持续主导梯度。</li>
+          <li><span class="tag w">推断</span>权重衰减只作用在矩阵上，偏置和调制路径不受约束；放大倍数从受衰减约束的输出头权重转移到了调制激活上。</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h4>对后续工作的影响</h4>
+        <ul>
+          <li>1B 消融对比使用 ≤ 86k 步的 val（0.2682），90k 之后的数字已经被失稳污染。</li>
+          <li>重训的 1B 基线改为余弦学习率，并保留里程碑 checkpoint（<a href="#fix">§07</a>）。</li>
+          <li>10B 目前稳定，但同一指标在续训链中从 6.4× 涨到 13×，需要持续盯（<a href="#tenb">§06</a>）。</li>
+          <li>新增 <code>mod/*</code>、<code>loss_sigma/*</code>、<code>gn/final_layer</code>、<code>gn/time_embedder</code> 指标，以及诊断脚本（<a href="#monitor">§08</a>）。</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ========== 03 ========== -->
+  <section class="section" id="evidence">
+    <h2><span class="num">03</span>证据链</h2>
+
+    <h3>3.1 梯度几乎全部集中在输出头</h3>
+    <p>
+      日志里的分组梯度先排除了 adaLN 和文本路径：第 99k 步总范数 16.8，<code>gn/adaln</code> 只有 0.33，<code>gn/condition_proj</code> 只有 0.002。
+      剩下的去向由 <code>optimizer.pt</code> 里 Adam 的二阶矩 <code>exp_avg_sq</code> 给出。β₂ = 0.95，它近似最近约 20 步（裁剪后）梯度平方的均值：
+    </p>
+    <table>
+      <thead><tr><th>参数</th><th class="num">Σv 占比</th><th class="num">√Σv</th><th>备注</th></tr></thead>
+      <tbody>
+        <tr><td><code>final_layer.audio_out.weight</code> [32, 1536]</td><td class="num hot">99.96%</td><td class="num">0.9998</td><td>裁剪到 1.0 后几乎全部能量都在这里</td></tr>
+        <tr><td><code>final_layer.adaln_proj.linear.weight</code></td><td class="num">0.04%</td><td class="num">0.020</td><td></td></tr>
+        <tr><td><code>blocks.23.mlp.fc2.weight</code></td><td class="num">0.00%</td><td class="num">0.0035</td><td>其余参数全部小于 0.01%</td></tr>
+      </tbody>
+    </table>
+    <p>
+      输出头中梯度能量最大的隐藏维度是 989、1224、721、1440……（前 10 维合计约 45%）。这些维度对应的 <code>audio_out</code> 列范数为 0.07–0.18，
+      而全部 1536 列的中位数只有 0.006。也就是说，输出头只靠少数几个通道在读数。
+    </p>
+
+    <h3>3.2 这几个通道在 σ → 1 时被调制到几百</h3>
+    <p>
+      直接用权重算出各 t 下的时间嵌入和调制量（不需要数据，方法见 <code>chrome/eval/stability.py</code>）。
+      t = 0 是纯噪声，t = 1 是干净数据：
+    </p>
+    <table>
+      <thead><tr><th>step_100000 model</th><th class="num">t=0</th><th class="num">0.05</th><th class="num">0.1</th><th class="num">0.2</th><th class="num">0.3</th><th class="num">0.5</th><th class="num">1.0</th></tr></thead>
+      <tbody>
+        <tr><td>‖t_emb‖</td><td class="num hot">81.2</td><td class="num">57.5</td><td class="num">35.2</td><td class="num">5.3</td><td class="num">10.9</td><td class="num">17.0</td><td class="num">24.0</td></tr>
+        <tr><td>final max|shift|</td><td class="num hot">409</td><td class="num hot">287</td><td class="num hot">169</td><td class="num warm">17.3</td><td class="num">1.8</td><td class="num">2.5</td><td class="num">1.7</td></tr>
+        <tr><td>final max|1+scale|</td><td class="num hot">292</td><td class="num hot">207</td><td class="num hot">123</td><td class="num warm">18.0</td><td class="num">5.5</td><td class="num">6.7</td><td class="num">5.9</td></tr>
+        <tr><td>各 block max|shift/scale/gate|</td><td class="num hot">301</td><td class="num hot">212</td><td class="num hot">125</td><td class="num warm">13.4</td><td class="num">3.6</td><td class="num">4.3</td><td class="num">8.3</td></tr>
+        <tr><td>&nbsp;&nbsp;其中最大的 block</td><td class="num">21</td><td class="num">21</td><td class="num">21</td><td class="num">21</td><td class="num">16</td><td class="num">16</td><td class="num">5</td></tr>
+      </tbody>
+    </table>
+    <ul>
+      <li>时间嵌入在 t ≈ 0.2 处出现一个拐点（范数只有 5.3），往 t = 0 方向一路涨到 81，说明 MLP 专门为高噪声端学出了一个「放大区」。</li>
+      <li>放大不局限在最后一层，24 个 block 全部出现：在 t = 0 处，第 0、6、12、18、22、23 层的调制最大值分别为 142、154、134、107、234、166。</li>
+      <li>最后一层 shift 最大的 3 个维度恰好就是 3.1 中梯度最大的 989、1224、721，t = 0 时 shift 分别为 −409、−353、−339。</li>
+      <li>EMA 权重（约等于最近 1000 步的平均）同样如此（t = 0 时 shift 为 399），说明这是持续了较长时间的状态，不是最后几步的瞬时抖动。</li>
+    </ul>
+
+    <h3>3.3 和 10B 对比：学习率是主要变量</h3>
+    <p>两者使用同样的数据和同样的架构（per_layer AdaLN、QK-Norm、shift=3）：</p>
+    <table>
+      <thead><tr><th>实验</th><th class="num">lr（恒定）</th><th class="num">t=0 shift</th><th class="num">t=0 1+scale</th><th class="num">t=0 / t=0.5</th><th class="num">grad_norm</th></tr></thead>
+      <tbody>
+        <tr><td>1B，step 100k</td><td class="num">2e-4</td><td class="num hot">409</td><td class="num hot">292</td><td class="num hot">161×</td><td class="num hot">13（已爆）</td></tr>
+        <tr><td>10B，step 100k</td><td class="num">1e-4</td><td class="num ok">11.2</td><td class="num ok">8.7</td><td class="num ok">6.4×</td><td class="num ok">0.05</td></tr>
+      </tbody>
+    </table>
+    <p class="dim">
+      模型规模不同，所以这不是严格的单变量对照。但两者的调制幅度差了 35 倍，梯度范数一个失控、一个平稳，最直接的差异就是 lr。
+    </p>
+  </section>
+
+  <!-- ========== 04 ========== -->
+  <section class="section" id="mechanism">
+    <h2><span class="num">04</span>机理</h2>
+    <h3>4.1 正反馈环 <span class="tag w">推断</span></h3>
+    <div class="flow">t = 1 − σ ∈ [0,1] ──sinusoid(max period 1e4, 相位 ≤ 1 rad)──▶ 几乎线性、分辨率极低的 t 特征
+     │
+     ▼  MLP 为 σ≈1 学出放大区（‖t_emb‖：t=0.2 时 5.3 → t=0 时 81）
+<span class="mid">AdaLN(t_emb) → shift / scale / gate 在 σ&gt;0.8 时变成 O(100)</span>（24 个 block 和最后一层都是）
+     │
+     ▼  h = RMSNorm(x)·g·(1+scale) + shift   少数通道 |h| ≈ 400
+<span class="o">输出头 v̂ = W·h：列范数 0.1 × 激活 400 ≈ ±40 的分量，互相抵消后得到 O(1) 的速度预测</span>
+     │
+     ├─▶ ∂L/∂W = err · hᵀ ∝ |h|            <span class="d">梯度随调制幅度线性放大</span>
+     ├─▶ 损失曲面在 W 方向的曲率 ∝ h²       <span class="d">恒定 lr 下，有效步长越过稳定边界 → 振荡</span>
+     └─▶ Adam 按元素归一化，更新幅度保持在 lr 量级，不会因为梯度变小而停下
+     │
+     ▼  W 振荡 → σ≈1 的预测变差 → 网络进一步加大调制来补偿 → |h| 继续增长 …
+<span class="d">38k 步起 grad_norm 加速增长：翻倍间隔从约 2.8 万步（38k→66k）缩短到约 1 千步（94k→98k）→ 94k 失控</span></div>
+
+    <h3>4.2 各个成因的定位</h3>
+    <table>
+      <thead><tr><th>因素</th><th>证据 / 判断</th><th>性质</th></tr></thead>
+      <tbody>
+        <tr>
+          <td>恒定 lr 2e-4，没有衰减</td>
+          <td><code>t2a_base.yaml</code> 中 <code>lr_schedule: constant</code>。loss 在 40k 进入平台期，grad_norm 最低点出现在 38k，之后开始回升；10B 用 1e-4 则保持稳定</td>
+          <td><span class="tag d">主因</span></td>
+        </tr>
+        <tr>
+          <td>时间嵌入分辨率低</td>
+          <td><code>TimeEmbedder</code> 把 t ∈ [0,1] 直接送进正弦编码，频率在 [1e-4, 1] 之间，相位 ≤ 1 rad；DiT / SD3 的做法是用 t × 1000。H3 也用 [0,1]（<code>t = 1 − timestep/1000</code>），属于沿用的约定</td>
+          <td><span class="tag o">放大器</span></td>
+        </tr>
+        <tr>
+          <td>shift=3 偏向高噪声端</td>
+          <td>σ = 3u/(1+2u)，σ≈1 附近的密度约为 3，t &lt; 0.01 的样本约占 2.9%。σ = 1 时的最优预测是 ε − E[x₀|c]，残余误差最大</td>
+          <td><span class="tag w">推断</span></td>
+        </tr>
+        <tr>
+          <td>权重衰减不对称</td>
+          <td>只有 ndim ≥ 2 的参数参与衰减（0.01）。输出头 W 被压得很小（列范数中位数 0.006），偏置和 RMSNorm 增益不受约束，调制激活的大小也不受约束</td>
+          <td><span class="tag w">推断</span></td>
+        </tr>
+        <tr>
+          <td>bf16 精度</td>
+          <td>在 bf16 下，256–512 区间相邻可表示值的间隔是 2。激活达到 ~400 时，输出头的抵消运算会额外引入 O(1) 的数值噪声</td>
+          <td><span class="tag w">推断 · 加剧</span></td>
+        </tr>
+        <tr>
+          <td>keep_ckpts: 1</td>
+          <td>只剩 step_100000，无法回滚到 85k 步重训，也无法回溯调制是从哪一步开始膨胀的</td>
+          <td><span class="tag b">工程</span></td>
+        </tr>
+      </tbody>
+    </table>
+    <div class="callout">
+      <div class="title">已排除的方向</div>
+      <ul>
+        <li><strong>数据</strong>：<code>fill</code> 稳定在 0.975，<code>samples</code> 每卡约 32 条不变，5 个数据源的 val 同步回升。</li>
+        <li><strong>文本条件</strong>：<code>gn/condition_proj</code> 全程单调下降，没有异常。</li>
+        <li><strong>注意力 logit 爆炸</strong>：模型已有 QK-Norm（<code>Attention.q_norm / k_norm</code>），梯度也不在 qkv 上（占比 &lt; 0.01%）。</li>
+        <li><strong>NaN / Inf</strong>：日志里没有 <code>non-finite grad norm</code> 跳步记录。</li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- ========== 05 ========== -->
+  <section class="section" id="misread">
+    <h2><span class="num">05</span>常见误读</h2>
+    <div class="qa">
+      <div class="q">「gn/adaln 也上翘了，所以是 adaLN 出了问题？」</div>
+      <div class="a"><p>不是。<code>gn/adaln</code> 只占总范数的约 2%（第 99k 步为 0.33 / 16.8），它是跟着输出头一起涨的。总范数需要和分组相减来看，这也是本次新增 <code>gn/final_layer</code> 的原因。</p></div>
+    </div>
+    <div class="qa">
+      <div class="q">「已经有 grad_clip=1.0 了，为什么还会爆？」</div>
+      <div class="a"><p>
+        Adam 的更新是 m / √v，几乎不受梯度整体尺度影响。全局裁剪只是把所有梯度乘上同一个系数，约 20 步后 v 就会适应新的尺度，更新幅度又回到 lr 量级。
+        裁剪能挡住单步的尖峰，挡不住这种持续数万步的缓慢正反馈。另外，日志里的 <code>grad_norm</code> 是裁剪前的数值，所以曲线上看到的 13 并不意味着裁剪失效。
+      </p></div>
+    </div>
+    <div class="qa">
+      <div class="q">「loss 到 95k 才开始涨，前面是不是都没问题？」</div>
+      <div class="a"><p>
+        loss 是所有 σ 的平均，σ &gt; 0.8 的样本只占一部分，而且病态是慢慢积累的。grad_norm 在 66k 就已经超过最低值的 2 倍，77k 超过 3 倍，比 loss 有反应早了 2–3 万步。
+        今后用 <code>loss_sigma/0.95-1.00</code> 和 <code>mod/final_shift_t0</code> 可以更早、更直接地看到高噪声端的变化。
+      </p></div>
+    </div>
+    <div class="qa">
+      <div class="q">「EMA 权重是不是还好？」</div>
+      <div class="a"><p>不是。EMA（decay 0.999，约等于最近 1000 步的平均）在 t = 0 处的 shift 为 399，比值为 187×，和在线权重是同一状态。EMA 只能平滑最后的抖动，修不了已经形成的结构。</p></div>
+    </div>
+  </section>
+
+  <!-- ========== 06 ========== -->
+  <section class="section" id="tenb">
+    <h2><span class="num">06</span>10B 预警</h2>
+    <p>
+      10B 全程使用恒定 lr 1e-4，梯度范数一直稳定在 0.05–0.07。但用同一个诊断脚本检查续训链时，高噪声端的调制在持续变大：
+    </p>
+    <table>
+      <thead><tr><th>checkpoint</th><th class="num">累计步数</th><th class="num">t=0 shift</th><th class="num">t=0 1+scale</th><th class="num">blocks max（t=0）</th><th class="num">t=0 / t=0.5</th><th class="num">grad_norm</th></tr></thead>
+      <tbody>
+        <tr><td><code>t2a_10b</code> step_0100000</td><td class="num">100k</td><td class="num ok">11.2</td><td class="num ok">8.7</td><td class="num ok">10.9</td><td class="num ok">6.4×</td><td class="num">0.051</td></tr>
+        <tr><td><code>t2a_10b_s20</code> step_0018000</td><td class="num">118k</td><td class="num">16.3</td><td class="num">12.2</td><td class="num">14.8</td><td class="num">10.2×</td><td class="num">0.073</td></tr>
+        <tr><td><code>t2a_10b_s20_ws</code> step_0028000</td><td class="num">146k</td><td class="num">18.6</td><td class="num">12.8</td><td class="num">13.4</td><td class="num">13.0×</td><td class="num">0.065</td></tr>
+        <tr><td><code>t2a_10b_s20_ws_cv/20261028_213746</code> step_0038000</td><td class="num">224k</td><td class="num warm">31.5</td><td class="num warm">26.4</td><td class="num warm">38.0</td><td class="num warm">13.1×</td><td class="num">0.067</td></tr>
+      </tbody>
+    </table>
+    <p class="dim">
+      累计步数按各 run 的 <code>init_from</code> 链计算：10b 100k → s20 18k → ws 28k → cv/20261023 30k → cv/20261027 10k → cv/20261028 38k。
+      每一段都是 init_from（只继承权重，不继承优化器状态），每段开头都重新 warmup 到 1e-4。
+    </p>
+    <div class="callout warn">
+      <div class="title">判断</div>
+      <p>
+        10B 离 1B 的失控状态还很远（409 / 161×），梯度范数也没有回升。但它和 1B 是同一个方向、同一个位置（σ → 1），续训一直使用恒定 lr，
+        而且 <code>keep_ckpts: 1</code> 同样没有回滚点。建议：每个阶段结束后跑一次 <code>diagnose_t2a.sh</code>；下一阶段配置
+        <code>keep_every</code>（10B 每份约 173 GB，按磁盘预算设为 20k 或更大）；在发布前安排一次学习率冷却。
+      </p>
+    </div>
+  </section>
+
+  <!-- ========== 07 ========== -->
+  <section class="section" id="fix">
+    <h2><span class="num">07</span>修复方案</h2>
+    <table>
+      <thead><tr><th>优先级</th><th>措施</th><th>落地情况</th></tr></thead>
+      <tbody>
+        <tr><td><span class="tag d">P0</span></td><td>学习率衰减：1B 改为余弦调度 2e-4 → 2e-5（<code>min_lr_ratio: 0.1</code>）。备选是恒定 1e-4（与 10B 一致）</td><td><code>configs/train/t2a_1b.yaml</code> 已改</td></tr>
+        <tr><td><span class="tag d">P0</span></td><td>里程碑 checkpoint：<code>train.keep_every</code>，能被它整除的步数不会被 <code>keep_ckpts</code> 删除</td><td><code>checkpoint.write_latest</code> 已实现；1B 设为 10000（每份约 20 GB）</td></tr>
+        <tr><td><span class="tag o">P1</span></td><td>早期报警指标：<code>mod/*</code>、<code>loss_sigma/*</code>、<code>gn/final_layer</code>、<code>gn/time_embedder</code></td><td>trainer 已接入（<a href="#monitor">§08</a>）</td></tr>
+        <tr><td><span class="tag o">P1</span></td><td>离线诊断脚本：任意 checkpoint 的调制幅度、Adam 能量分布、grad_norm 趋势</td><td><code>scripts/train/diagnose_t2a.sh</code></td></tr>
+        <tr><td><span class="tag o">P1 消融</span></td><td>约束时间嵌入：<code>dit.time_norm=rmsnorm</code>（无增益 RMSNorm，限定所有 AdaLN 输入的尺度）或 <code>dit.time_scale=1000</code>（DiT 约定）</td><td>开关已实现，默认关闭，与 H3 保持一致；尚未训练验证</td></tr>
+        <tr><td><span class="tag b">P2</span></td><td>最后一层的调制和输出投影改用 fp32 计算</td><td>未实现（激活被约束住之后可能就不需要了）</td></tr>
+      </tbody>
+    </table>
+
+    <h3>7.1 这次 1B 实验怎么用</h3>
+    <ul>
+      <li><strong>消融对比</strong>：使用 ≤ 86k 步的 val，最好成绩为 0.2682（86k 步；各源：music 0.3043、freesound 0.2379、audioset 0.3061、hifitts2 0.2434、zhizhou 0.2441）。90k 之后的结果不要用来比较。</li>
+      <li><strong>抢救</strong>（可选，未验证）：从 step_100000 的 EMA 出发，lr 1e-4 余弦衰减，训 1–2 万步（命令见 <a href="#cmd">§10</a>）。这些权重本身带着病态调制，所以更推荐用新配置重训。</li>
+      <li><strong>新旧基线不可直接对比</strong>：重训基线使用余弦学习率，曲线形状和旧的恒定 lr 不同。所有消融都应该基于新基线、使用同一套调度重跑。</li>
+    </ul>
+
+    <h3>7.2 配置改动（t2a_1b.yaml）</h3>
+<pre><code>train:
+  lr: 2.0e-4
+  lr_schedule: cosine      # 原为 t2a_base 的 constant
+  min_lr_ratio: 0.1
+  keep_ckpts: 1
+  keep_every: 10000        # 新增：10 个回滚点</code></pre>
+    <div class="callout warn">
+      <div class="title">重训必须加 <code>train.resume=null</code></div>
+      <p><code>stamp_run: true</code> 加上 <code>resume=auto</code> 会续训最新的时间戳目录，也就是已经到 100k 的旧 run。重训需要显式加 <code>train.resume=null</code>，这样才会新开一个时间戳目录。</p>
+    </div>
+  </section>
+
+  <!-- ========== 08 ========== -->
+  <section class="section" id="monitor">
+    <h2><span class="num">08</span>新增监控与工具</h2>
+
+    <h3>8.1 训练日志新增指标（log.jsonl / TensorBoard）</h3>
+    <table>
+      <thead><tr><th>TensorBoard tag</th><th>含义</th><th>来源</th></tr></thead>
+      <tbody>
+        <tr><td><code>train/mod/final_shift_t0</code>、<code>_t0.5</code></td><td>t = 0（纯噪声）和 t = 0.5 时最后一层 max|shift|。<strong>最关键的早期信号</strong></td><td><code>T2ATask.weight_probe</code>，每 <code>log_every</code> 步</td></tr>
+        <tr><td><code>train/mod/final_scale_t0</code>、<code>_t0.5</code></td><td>最后一层 max|1+scale|</td><td>同上</td></tr>
+        <tr><td><code>train/mod/temb_t0</code>、<code>_t0.5</code></td><td>时间嵌入范数</td><td>同上</td></tr>
+        <tr><td><code>train/gn/final_layer</code></td><td>最后一层（含输出头）梯度范数。这次 99.96% 的梯度都在这里</td><td><code>T2ATask.grad_groups</code></td></tr>
+        <tr><td><code>train/gn/time_embedder</code></td><td>时间嵌入 MLP 的梯度范数</td><td>同上</td></tr>
+        <tr><td><code>train/loss_sigma/&lt;lo&gt;-&lt;hi&gt;</code></td><td>按 σ 分桶的训练 loss，分桶为 0–0.2、0.2–0.4、0.4–0.6、0.6–0.8、0.8–0.95、0.95–1.0</td><td><code>LossOutput.sigma</code> + <code>chrome/flow/schedule.py: SIGMA_BUCKETS</code></td></tr>
+        <tr><td><code>val/loss_sigma/&lt;lo&gt;-&lt;hi&gt;</code></td><td>同样的分桶，验证集使用固定的 σ 和噪声，因此不同 step 之间可以直接比较</td><td><code>Trainer.validate</code></td></tr>
+      </tbody>
+    </table>
+    <p class="dim">
+      FSDP 下，<code>weight_probe</code> 只 all-gather 时间嵌入和最后一层 AdaLN 的权重（1B 约 400 万参数），代价可以忽略。
+      逐 block 的调制幅度需要 gather 约 5 亿参数，因此只放在离线脚本里。
+      注意 <code>gn/adaln</code> 包含 <code>final_layer.adaln_proj</code>，与 <code>gn/final_layer</code> 有重叠。
+    </p>
+
+    <h3>8.2 离线诊断：<code>scripts/train/diagnose_t2a.sh</code></h3>
+    <p>只在 CPU 上运行，直接读 checkpoint 里的 safetensors（按需 mmap 单个张量）。1B 约 3 秒，10B 每个 checkpoint 约 15 秒。输出三部分：</p>
+    <ol>
+      <li><strong>log.jsonl 趋势</strong>：warmup 后 grad_norm 的最低值和对应步数、当前值相对最低值的倍数、第一次超过 3 倍的步数、val 最好成绩和最新值。</li>
+      <li><strong>调制幅度表</strong>：model 和 ema 两份权重在 t ∈ {0, 0.05, 0.1, 0.2, 0.3, 0.5, 1} 下的时间嵌入范数、最后一层 shift/scale、各 block 的 shift/scale/gate 最大值及其所在 block。</li>
+      <li><strong>Adam 能量分布</strong>（<code>--optimizer</code>）：按参数组和单个参数统计 Σv 占比。</li>
+    </ol>
+<pre><code>[diagnose] outputs/train/t2a_1b/20261102_155825/checkpoints/step_0100000 | layers 24, hidden 1536, adaln per_layer, time_scale 1, time_norm none
+
+== outputs/train/t2a_1b/20261102_155825/log.jsonl
+  grad_norm min 0.0321 @ 38080, last 17.3164 @ 100000 (539.7×); &gt;3× min first at 76740; lr 0.0002
+  val best 0.2682 @ 86000, last 0.2736 @ 100000
+
+== model.safetensors
+  t = 1 − σ                        0    0.05     0.1     0.2     0.3     0.5       1
+  ‖t_emb‖                       81.2    57.5    35.2     5.3    10.9    17.0    24.0
+  final max|shift|             409.0   287.2   169.0    17.3     1.8     2.5     1.7
+  final max|1+scale|           292.0   206.7   123.3    18.0     5.5     6.7     5.9
+  blocks max|mod| (all)        301.0   211.5   124.6    13.4     3.6     4.3     8.3
+  final max|shift| t=0 / t=0.5: 161.5× (1B diverged at ~160×, 10B@100k ~6×)
+
+== optimizer.pt: Σ v (Adam second moment ≈ recent clipped grad²), sqrt total 1.000
+  final_layer.audio_out                     99.96%</code></pre>
+    <p class="dim">分片格式的 checkpoint（<code>save_sharded: true</code>，只有 <code>state/</code>）需要先执行 <code>export_t2a.sh</code> 导出 safetensors，脚本会提示具体命令。</p>
+
+    <h3>8.3 时间嵌入消融开关（<code>configs/dit/tiny.yaml</code>，所有预设都会继承）</h3>
+    <table>
+      <thead><tr><th>配置</th><th>效果</th><th>兼容性</th></tr></thead>
+      <tbody>
+        <tr><td><code>dit.time_scale: 1.0</code></td><td>H3 默认值</td><td>与 H3 逐位一致（<code>tests/test_t2a_stack.py</code> 对齐检查通过）</td></tr>
+        <tr><td><code>dit.time_scale: 1000</code></td><td>正弦编码前先乘 1000，充分利用各频率，提高 t 的分辨率</td><td>state dict 不变，但同一份权重的语义变了，不能拿 H3 或旧 run 的权重直接续训</td></tr>
+        <tr><td><code>dit.time_norm: rmsnorm</code></td><td>在时间嵌入后接无增益的 RMSNorm，使 ‖t_emb‖ = √768，所有 AdaLN 的输入尺度被锁定</td><td>不增加参数；同样改变语义，适合从头训练</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- ========== 09 ========== -->
+  <section class="section" id="runbook">
+    <h2><span class="num">09</span>告警手册</h2>
+    <p class="dim">阈值是根据 1B（失控）和 10B（健康）两组数据定的经验值。以后有了里程碑 checkpoint 和 <code>mod/*</code> 曲线，再回来校准。</p>
+    <table>
+      <thead><tr><th>指标</th><th>正常</th><th>关注</th><th>处理</th></tr></thead>
+      <tbody>
+        <tr><td><code>grad_norm</code> 相对 warmup 后最低值的倍数（<code>diagnose_t2a.sh</code> 直接给出）</td><td class="ok">&lt; 2×</td><td class="warm">2–3×</td><td class="hot">&gt; 3×，持续上涨</td></tr>
+        <tr><td><code>mod/final_shift_t0</code> ÷ <code>mod/final_shift_t0.5</code></td><td class="ok">&lt; 15×</td><td class="warm">15–50×</td><td class="hot">&gt; 50×（1B 爆炸时为 161×）</td></tr>
+        <tr><td><code>mod/final_shift_t0</code> 绝对值</td><td class="ok">&lt; 30</td><td class="warm">30–100</td><td class="hot">&gt; 100</td></tr>
+        <tr><td><code>gn/final_layer</code> ÷ <code>grad_norm</code></td><td class="ok">梯度分布在各层</td><td class="warm">&gt; 0.9 且在上升</td><td class="hot">≈ 1.0，并且 grad_norm 在涨</td></tr>
+        <tr><td><code>val/loss_sigma/0.95-1.00</code></td><td class="ok">单调下降或持平</td><td class="warm">连续 3 次 val 上升</td><td class="hot">上升，同时其他分桶持平</td></tr>
+      </tbody>
+    </table>
+    <h3>触发「处理」时按这个顺序操作</h3>
+    <ol>
+      <li>跑 <code>bash scripts/train/diagnose_t2a.sh &lt;run&gt; --optimizer</code>，确认梯度是否集中在 <code>final_layer.audio_out</code>、t = 0 的调制是否偏高。</li>
+      <li>如果吻合，从最近的里程碑 checkpoint 开始做学习率冷却（<code>train.init_from=&lt;step_dir&gt;</code>、<code>train.lr_schedule=cosine</code>、降低 <code>train.lr</code>），不要指望靠调小 <code>grad_clip</code> 解决。</li>
+      <li>如果不吻合（梯度集中在其他位置），就是新的失稳模式。按本页的方法用 <code>grad_energy</code> 定位，并把结论补充进这份文档。</li>
+    </ol>
+  </section>
+
+  <!-- ========== 10 ========== -->
+  <section class="section" id="cmd">
+    <h2><span class="num">10</span>命令</h2>
+<pre><code># 诊断（CPU）
+bash scripts/train/diagnose_t2a.sh outputs/train/t2a_1b --optimizer
+bash scripts/train/diagnose_t2a.sh outputs/train/t2a_1b/20261102_155825/checkpoints/step_0100000 --weights model
+bash scripts/train/diagnose_t2a.sh outputs/train/t2a_10b_s20_ws_cv --weights model
+bash scripts/train/diagnose_t2a.sh outputs/train/t2a_10b --checkpoint 100000 --no-blocks --json /tmp/t2a_10b_stability.json
+
+# 1B 新基线（余弦 lr + 里程碑 checkpoint，已写进 t2a_1b.yaml）
+bash scripts/train/train_t2a.sh configs/train/t2a_1b.yaml train.resume=null
+
+# 1B 稳定性消融
+bash scripts/train/train_t2a.sh configs/train/t2a_1b.yaml dit.time_norm=rmsnorm train.run_name=t2a_1b_timenorm train.resume=null
+bash scripts/train/train_t2a.sh configs/train/t2a_1b.yaml dit.time_scale=1000 train.run_name=t2a_1b_tscale1000 train.resume=null
+bash scripts/train/train_t2a.sh configs/train/t2a_1b.yaml train.lr=1.0e-4 train.lr_schedule=constant train.run_name=t2a_1b_lr1e4 train.resume=null
+
+# 可选：抢救旧 run（EMA 权重 → lr 1e-4 余弦冷却 15k 步，未验证）
+bash scripts/train/train_t2a.sh configs/train/t2a_1b.yaml train.init_from=outputs/train/t2a_1b/20261102_155825 \
+    train.init_weights=ema train.lr=1.0e-4 train.lr_schedule=cosine train.warmup_steps=500 train.max_steps=15000 \
+    train.run_name=t2a_1b_cooldown train.resume=null
+
+# 1B 多语言续训（20 s，数据与 t2a_10b_s20_ws_cv 一致；旧 EMA → lr 1e-4 余弦 60k 步，兼作冷却）
+GPUS=0,1,2,3,4,5,6 bash scripts/text/cache_text_multi.sh configs/train/t2a_1b_s20_ws_cv.yaml text_cache.stats_captions=0 text_cache.batch=256
+bash scripts/train/train_t2a.sh configs/train/t2a_1b_s20_ws_cv.yaml
+bash scripts/train/diagnose_t2a.sh outputs/train/t2a_1b_s20_ws_cv
+
+# 自检
+python tests/test_stability.py</code></pre>
+  </section>
+
+  <!-- ========== 11 ========== -->
+  <section class="section" id="limits">
+    <h2><span class="num">11</span>局限与待办</h2>
+    <ul>
+      <li><strong>因果先后没有直接证据</strong>：旧 run 只剩 step_100000，无法回放调制是从哪一步开始膨胀的，也无法区分「调制膨胀导致梯度爆炸」和「两者同为恒定 lr 的结果」。新 run 的 <code>mod/*</code> 曲线和里程碑 checkpoint 会补上这一环。</li>
+      <li><strong>没有旧 run 的分 σ loss</strong>：σ &gt; 0.8 的 loss 是否先于整体 loss 恶化，要等新 run 的 <code>loss_sigma/*</code> 验证。</li>
+      <li><strong>时间嵌入的两个开关只做了数值自检</strong>（<code>tests/test_stability.py</code>），还没有完整训练过；效果以 §10 的消融为准。</li>
+      <li><strong>告警阈值是经验值</strong>，只基于两组数据，需要随新实验校准。</li>
+      <li><strong>10B 是否需要冷却</strong>：建议在下一次续训前，根据 <code>diagnose_t2a.sh</code> 的趋势决定。</li>
+      <li><strong>从旧 EMA 续训的起点本身是病态的</strong>（<code>t2a_1b_s20_ws_cv</code>）。step_100000 时 grad_norm 已经约 13，EMA 0.999 只平均最后约 1k 步，所以拿不到发散前的权重。
+        2 卡空跑的前 20 步（lr ≤ 2e-6）中，grad_norm 从 12.6 降到 5.3，其中 <code>gn/final_layer</code> 占绝大部分，说明低 lr 下能往回退。
+        判断标准：warmup（1k 步）结束后几千步内 grad_norm 应持续下降到 1 以下，<code>mod/final_shift_t0</code> 也要跟着下降；
+        如果 lr 到 1e-4 后 grad_norm 又回升，就停掉，改用 <code>train.lr=5.0e-5 train.warmup_steps=3000</code> 重来。</li>
+    </ul>
+  </section>
+
+  <footer>
+    Chrome-10B 训练稳定性复盘 · 依据 <code>outputs/train/t2a_1b/20261102_155825/</code>（log.jsonl、step_0100000 的 model / ema / optimizer）、
+    <code>outputs/train/t2a_10b*/</code> 各阶段 checkpoint，以及 <code>chrome/eval/stability.py</code> 的计算结果。
+    架构与训练框架见 <a href="./chrome_pipeline.html">chrome_pipeline.html</a>，H3 约定见 <a href="./minimax_h3_analysis.html">minimax_h3_analysis.html</a>。
+  </footer>
+
+</div>
+</body>
+</html>

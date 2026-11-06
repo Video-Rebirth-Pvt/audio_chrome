@@ -12,6 +12,22 @@ from collections.abc import Mapping
 import torch
 
 
+# Edges of the σ buckets train / val loss is also reported in (``loss_sigma/0.80-0.95``).
+SIGMA_BUCKETS = (0.0, 0.2, 0.4, 0.6, 0.8, 0.95, 1.0)
+
+
+def sigma_bucket_names() -> list[str]:
+    return [f"{lo:.2f}-{hi:.2f}" for lo, hi in zip(SIGMA_BUCKETS[:-1], SIGMA_BUCKETS[1:])]
+
+
+def sigma_bucket(sigma: float) -> int:
+    """Index into ``sigma_bucket_names()``; σ = 1 falls in the last bucket."""
+    for i, hi in enumerate(SIGMA_BUCKETS[1:-1]):
+        if sigma < hi:
+            return i
+    return len(SIGMA_BUCKETS) - 2
+
+
 def shift_sigma(u: torch.Tensor, shift: float) -> torch.Tensor:
     return shift * u / (1.0 + (shift - 1.0) * u)
 

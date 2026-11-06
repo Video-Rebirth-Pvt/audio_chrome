@@ -424,6 +424,7 @@
     <a href="#hparams">18 参数速查</a>
     <a href="#eval">19 评测</a>
     <a href="#asr">19b Preview ASR 指标</a>
+    <a href="#compare" style="color:var(--accent);font-weight:750">19c 架构与业界对比</a>
     <a href="#run">20 命令</a>
     <a href="#layout">21 目录 / 坑</a>
   </nav>
@@ -3472,6 +3473,189 @@ bash scripts/train/export_t2a.sh outputs/train/t2a_10b --checkpoint 2000 --weigh
       <code>chrome/train/tensorboard.py</code> 在 sync 时导入 <code>asr_log.jsonl</code>；训练进程每写一次训练标量，也会检查这个文件有没有变大，有新内容就导入，所以和 <code>--watch</code> 一起用时曲线是实时的。
       已经导入过的 step 不会重复导入；用 <code>--rescore</code> 改口径后，已导入 step 的曲线不会自动刷新。
     </p>
+  </section>
+
+  <!-- ========== 19c ========== -->
+  <section class="section" id="compare">
+    <h2><span class="num">19c</span>1B vs 10B、与 VR-Foley 5.5B / 原生 Ovi 对比、及业界主流 Tokenizer &amp; VAE 选型</h2>
+    <p>
+      本节汇总三件事：① Chrome 内部 <code>1B</code> 与 <code>10B</code> 的差异与步数—时长换算；② 为什么当前 <code>Chrome 1B</code>（MiniMax-H3 体系）在中文咬字与消除「英文口音」上显著优于之前的 <code>VR-Foley 5.5B</code>（Ovi / Wan + LTX-2.5 + Oobleck）和原生 Ovi；③ 当前主流 LLM 与 Top 音频/TTS 模型的 Tokenizer 与 Audio VAE 选型规律。
+    </p>
+
+    <h3>一、Chrome 1B vs 10B 规格对比与训练时长速算</h3>
+    <p>
+      <code>t2a_1b</code> 与 <code>t2a_10b</code> <strong>完全共用同一套 Tokenizer、冻结的 Qwen3-VL-32B（前 50 层）文本编码器与 text cache、冻结的 H3 Audio VAE（32 kHz 立体声，hop 800）以及 Rectified Flow（shift 3）</strong>，真正换掉的只有 DiT 主干的宽度和层数：
+    </p>
+    <table>
+      <thead>
+        <tr><th>维度</th><th>Chrome 1B（<code>configs/dit/1b.yaml</code>）</th><th>Chrome 10B（<code>configs/dit/10b.yaml</code>）</th><th>是否变化</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>DiT 层数 / 宽度</strong></td><td>24 层 · hidden 1536</td><td>28 层 · hidden 4096（约宽 2.7 倍）</td><td><span class="tag w">仅 DiT 缩放</span></td></tr>
+        <tr><td><strong>注意力头 / FFN / 时间嵌入</strong></td><td>12 × 128 · FFN 4608 · time 768</td><td>32 × 128 · FFN 12288 · time 2048</td><td><span class="tag w">仅 DiT 缩放</span></td></tr>
+        <tr><td><strong>总参数量</strong></td><td><strong>1.320B</strong>（主干 0.736B · AdaLN 0.513B）</td><td><strong>10.822B</strong>（主干 6.107B · AdaLN 4.247B）</td><td><span class="tag w">差约 8.2 倍</span></td></tr>
+        <tr><td><strong>Tokenizer</strong></td><td colspan="2">同一份 MiniMax-H3（<code>Qwen2Tokenizer</code>，词表 151,936，含 <code>&lt;d&gt;</code> / <code>&lt;/d&gt;</code> 等 7 个新增 token）</td><td><span class="tag g">完全不变</span></td></tr>
+        <tr><td><strong>文本编码器</strong></td><td colspan="2">同一份 Qwen3-VL-32B 前 50 层（未过末层 norm，5120 维），共用离线 <code>outputs/text_cache</code></td><td><span class="tag g">完全不变</span></td></tr>
+        <tr><td><strong>Audio VAE</strong></td><td colspan="2">同一份 H3 Audio VAE（32 kHz 立体声，hop 800 → 40 Hz，每声道 32 维白化 latent）</td><td><span class="tag g">完全不变</span></td></tr>
+        <tr><td><strong>打包预算 / Flow</strong></td><td colspan="2"><code>max_tokens = 24840</code>（每卡每 micro-batch 约 28.4 条） · <code>flow.shift = 3.0</code> · 按 token 计 MSE</td><td><span class="tag g">完全不变</span></td></tr>
+        <tr><td><strong>训练超参（默认配置）</strong></td><td><code>lr = 2e-4</code> · <code>ema_decay = 0.999</code> · <code>grad_accum = 1</code></td><td><code>lr = 1e-4</code> · <code>ema_decay = 0.9999</code> · <code>grad_accum = 1</code>（s20_ws_cv 为 2）</td><td><span class="tag b">超参微调</span></td></tr>
+      </tbody>
+    </table>
+
+    <div class="callout good">
+      <div class="title">步数 ↔ 累计训练音频小时数 ↔ Epoch 速算公式（<code>max_tokens = 24840</code>）</div>
+      <p style="margin-bottom:6px">
+        在 <code>max_tokens = 24840</code> 下，每张卡每个 micro-batch 稳定打包约 <strong>28.4 条</strong>、平均窗口约 <strong>9.92 秒</strong>，折合 <strong>0.0783 小时 / (micro-batch · 卡)</strong>：
+      </p>
+      <ul style="margin-bottom:0">
+        <li><strong>通用公式</strong>：<code>已过音频小时数 ≈ 0.078 × 步数(step) × 卡数(world_size) × grad_accum</code></li>
+        <li><strong>当 <code>grad_accum = 2</code> 时</strong>：<code>小时数 ≈ 0.157 × 步数 × 卡数</code>（例如 7 卡时 <code>小时数 ≈ 1.10 × 步数</code>，37,000 step 实测对应 4.06 万小时，<code>s20_ws_cv</code> 全库 3.89 万小时，约合 <strong>3.6 万 step / epoch</strong>）。</li>
+        <li><strong>配比或打包预算改变时</strong>：直接读取日志里的 <code>samples</code>（每卡每 micro-batch 条数），按 <code>小时数 ≈ 步数 × 卡数 × grad_accum × samples × 平均秒数 / 3600</code> 换算。</li>
+      </ul>
+    </div>
+
+    <h3>二、为什么 Chrome 1B（MiniMax-H3 体系）优于之前的 VR-Foley 5.5B（Ovi 体系）？</h3>
+    <p>
+      之前 <code>VR-Foley 5.5B</code> 虽然 DiT 参数更大（30 层、dim 3072），但它是把三家不配套的组件（Wan DiT + LTX-2.5 Gemma-4 + Stable Audio Oobleck VAE）拼接在一起；而当前 <code>Chrome 1B</code> 用的是 MiniMax-H3 原生配套的体系。核对两边代码与实测后，真正拉开代差（尤其是消除中文「英文口音 / 洋腔」）的原因集中在以下五点：
+    </p>
+    <table>
+      <thead>
+        <tr><th>环节</th><th>原生 Ovi（MMAudio 16k）</th><th>VR-Foley 5.5B（Ovi + LTX + Oobleck）</th><th>Chrome 1B / 10B（MiniMax-H3 体系）</th><th>对中文发音与收敛的实际影响</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>1. 文本进 DiT 的方式（最核心）</strong></td>
+          <td><code>umt5-xxl</code> 定长 pad 到 512，走 Wan <strong>Cross-Attention</strong></td>
+          <td>Gemma-4 左填充到 <strong>1024</strong>，约 960 个 pad 被替换成 <strong>128 个可学习 register</strong> 循环铺满，过 2 层从头训的 Connector 后走 <strong>Cross-Attention</strong></td>
+          <td><strong>变长真实文本 token</strong>（0 pad、0 register），与音频拼成单流 <code>[text | audio L | audio R]</code>，全程 <strong>Joint Self-Attention</strong>，MM-RoPE 时间轴从 <code>text_len</code> 连续顺延</td>
+          <td>语音要求字和帧严格按顺序对齐。5.5B 把 40–60 个汉字埋进 960 个全局 register 里做无相对位置的 Cross-Attention，字界和单字声调梯度被严重冲淡；H3 单流自注意力 + 连续 RoPE 让字与帧天然按序咬合。</td>
+        </tr>
+        <tr>
+          <td><strong>2. Tokenizer 与中文深层特征</strong></td>
+          <td><code>umt5-xxl</code>（SentencePiece）</td>
+          <td>LTX-2.5 <code>Gemma-4-12B</code>（SentencePiece 25.6万词表，无 <code>&lt;d&gt;</code> 标记，句首强补空格）+ <strong>LTX 在英文影视音效上训出的冻结线性聚合层</strong></td>
+          <td>H3 <code>Qwen2Tokenizer</code>（Byte-level BPE 15.2万词表，<strong>专门注册 <code>&lt;d&gt;</code> 151669 / <code>&lt;/d&gt;</code> 151670</strong>）+ <strong>Qwen3-VL-32B 第 50 层原始 5120 维特征</strong></td>
+          <td>LTX 冻结的 <code>audio_aggregate_embed</code> 带有强烈的英文重音与语调先验，且 <code>&lt;d&gt;</code> 被拆成散碎字符；Qwen3-32B 第 50 层对中文多音字、变调、句末语气词的消歧极强，且无英文音频瓶颈层污染。</td>
+        </tr>
+        <tr>
+          <td><strong>3. Audio VAE 原理与帧率</strong></td>
+          <td><strong>80-band Log-Mel VAE</strong> + 外挂 BigVGAN（<strong>16 kHz 单声道</strong>，20 维，31.25 Hz，丢弃相位）</td>
+          <td><strong>Oobleck 端到端波形 VAE</strong>（为音乐/音效训练，44.1 kHz 双声道合压 64 维，hop 2048 → <strong>21.5 Hz / 46 ms 一帧</strong>）</td>
+          <td><strong>H3 端到端波形 VAE</strong>（DAC 编码 + 因果注意力 + BigVGAN 解码，32 kHz 双声道独立 32 维，hop 800 → <strong>40 Hz / 25 ms 一帧</strong>）</td>
+          <td>原生 Ovi 16kHz 砍掉 8kHz 以上平翘舌/齿音，且 Mel 平滑导致人声带电音；5.5B 的 Oobleck 一帧 46 ms，一个汉字仅 2–3 帧，兜不住普通话声调拐点；H3 的 25 ms/帧（一字 4–6 帧）刚好跨过中文声调与辅音清晰度门槛。</td>
+        </tr>
+        <tr>
+          <td><strong>4. 训练目标纯度与噪声调度</strong></td>
+          <td>音画双塔互做 Cross-Attention，靠画面嘴型卡节奏</td>
+          <td>关掉 <code>use_clean_spans</code> 后代码仍回退到 <code>random_clean_mask</code>（<strong>仅 50% 样本全加噪</strong>，另 50% 留 1/3 干净帧做续写/补全）；<code>shift = 5.0</code></td>
+          <td><strong>100% 纯 T2A 全序列加噪</strong>；<code>shift = 3.0</code>；等权 token MSE（注：Oobleck 原始 std≈0.95 已接近 N(0,I)，白化非 5.5B 瓶颈）</td>
+          <td>5.5B 有一半算力分给了带干净帧的 inpainting，模型容易偷懒抄干净帧音色而不认真读文本；1B 100% 算力练纯 T2A，且 <code>shift=3</code> 分给中低噪区（决定咬字与声调）更多采样步。</td>
+        </tr>
+        <tr>
+          <td><strong>5. 吞吐、EMA 与优化器状态</strong></td>
+          <td>—</td>
+          <td>每卡常驻 26 GB Gemma 在线跑；分桶 <code>batch_size=12</code>；<strong>无 EMA</strong>；<code>save_optimizer: false</code> 续训清空 Adam 动量</td>
+          <td>文本走离线/懒加载 <code>text_cache</code>；token 打包每卡约 28 条；<strong>全程分片 EMA</strong>；完整保存 DCP 优化器状态</td>
+          <td>同样步数下 Chrome 吃的有效样本数是 5.5B 的 2.3 倍，步时反而更快，加上 EMA 平滑权重与不断流的 Adam 动量，收敛速度显著加快。</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h3>三、主流大语言模型 Tokenizer 横向对比（为什么 Qwen / 国产系更适合中文 TTS）</h3>
+    <p>
+      当前主流大模型的 Tokenizer 只剩两大流派：<strong>Byte-level BPE（字节级 BPE + 预分词正则）</strong>与 <strong>SentencePiece（Unigram / 字符 BPE）</strong>——正好对应 Chrome（Qwen3）和 VR-Foley（Gemma-4）。底层算法并无代差，真正影响中文语音合成的是<strong>中文词表密度</strong>与<strong>预分词正则规则</strong>：
+    </p>
+    <table>
+      <thead>
+        <tr><th>模型</th><th>分词流派</th><th>词表大小</th><th>中文词表密度</th><th>放在中文 T2A / TTS 里的表现与特点</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>MiniMax-H3（Qwen3）</strong></td>
+          <td>Byte-level BPE（<code>Qwen2Tokenizer</code>）</td>
+          <td>151,936</td>
+          <td><strong>极高（~1.5–1.8 字/token）</strong></td>
+          <td>常用单字、双字韵律词、成语、口语叹词（“哎呦”“挺难的”）完整成词；所有通用汉字保证至少单字单 token，不出现“半个汉字”的 UTF-8 字节碎片；标点严格独立（对应换气停顿）；额外注册 <code>&lt;d&gt;</code> / <code>&lt;/d&gt;</code> 对白边界。</td>
+        </tr>
+        <tr>
+          <td><strong>GLM-4 / Kimi (K2) / DeepSeek V3</strong></td>
+          <td>Byte-level BPE（<code>tiktoken</code> / HF）</td>
+          <td>128k – 163k</td>
+          <td><strong>极高（~1.6–1.8 字/token）</strong></td>
+          <td>与 Qwen3 属于同一代国产双语词表设计：双字词边界天然贴合中文说话的“两字一拍”韵律群（连读、三声变调、轻声），在这几家之间互换不会有分词代差。</td>
+        </tr>
+        <tr>
+          <td><strong>OpenAI GPT-4o（<code>o200k_base</code>）</strong></td>
+          <td>Byte-level BPE（<code>tiktoken</code>）</td>
+          <td>200,000</td>
+          <td>中高（~1.4 字/token）</td>
+          <td>比早期 GPT-4（<code>cl100k</code>，10 万词表，不少汉字会退化成 2–3 个字节 token）大幅改善，但中文口语双字词覆盖仍少于 Qwen / GLM / Kimi。</td>
+        </tr>
+        <tr>
+          <td><strong>Claude 3.5 / 4</strong></td>
+          <td>Byte-level BPE</td>
+          <td>~65k – 130k</td>
+          <td>中偏低（~1.0–1.2 字/token）</td>
+          <td>英文优先，中文以单字 token 为主，次常用字容易触发 byte fallback 拆成多字节，不适合直接做无拼音中文语音对齐。</td>
+        </tr>
+        <tr>
+          <td><strong>Google Gemini / Gemma-4（LTX）</strong></td>
+          <td>SentencePiece（<code>▁</code> 前缀）</td>
+          <td>256,000</td>
+          <td>中（~1.2–1.4 字/token）</td>
+          <td>25.6 万词表平摊给了上百种语言与符号；无严格正则预切分，口语词切分较碎，且空格/符号容易与邻字粘连。</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h3>四、当前业界最 Top 音频 / TTS 模型的 Tokenizer 与 VAE 选型全景</h3>
+    <p>
+      回答一个关键问题：<strong>市面上有没有用 T5 / SentencePiece 训出好 TTS 的？</strong><br/>
+      答案是：<strong>用普通子词 T5（如 <code>T5-base</code>、<code>umt5-xxl</code>）训出来的全是「音乐/音效模型」（如 Stable Audio Open、AudioX）；真正在语音（TTS）上做到顶级的，如果用 T5 路线，全都换成了「单字节/字符级 T5（<code>ByT5</code>）」，或者干脆换成了 Qwen Byte-level BPE / 单字拼音表。</strong>没有任何一家顶级中文 TTS 是靠“冻结的子词 T5/Gemma + Cross-Attention”直接训出来的。
+    </p>
+    <table>
+      <thead>
+        <tr><th>技术路线与代表模型</th><th>文本侧 Tokenizer 与编码方式</th><th>音频侧 VAE / Codec 形态</th><th>帧率与维度</th><th>核心优缺点与为什么中文好</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>路线 1：单阶段全模态音频 DiT</strong><br/>（语音 + 音乐 + 音效一体）<br/>· <strong>MiniMax-H3（本工程 Chrome）</strong><br/>· <strong>Meta Movie Gen Audio</strong></td>
+          <td>· <strong>H3</strong>：<strong>Qwen3 Byte-BPE</strong>（含 <code>&lt;d&gt;</code>）+ Qwen3-VL 第 50 层，<strong>不加拼音（No-G2P），单流 Joint Attention</strong><br/>· <strong>Meta</strong>：双编码器——环境/音乐用子词 T5（<code>UL2</code>），<strong>说话台词单独用 <code>ByT5</code>（单字节级，放弃子词合并）</strong></td>
+          <td><strong>端到端连续波形 VAE</strong><br/>DAC（Snake 周期激活）编码器 + 因果注意力瓶颈 + <strong>BigVGAN 解码器</strong>（H3 为 32 kHz 双声道独立序列）</td>
+          <td><strong>40 Hz（25 ms/帧）</strong><br/>每声道 32 维</td>
+          <td>唯一能在一个 DiT 里同时做好「零样本多语种说话 + 立体声音乐 + 音效」的架构；靠 <strong>Qwen 强中文特征（或 ByT5 字符级特征）+ 单流 RoPE 顺序对齐 + 40 Hz 黄金帧率</strong> 直接吃下中文字调。</td>
+        </tr>
+        <tr>
+          <td><strong>路线 2：纯非自回归 Flow-Matching TTS</strong><br/>· <strong>F5-TTS / E2-TTS</strong><br/>· <strong>Seed-TTS（DiT 版）</strong></td>
+          <td><strong>不用 LLM BPE</strong><br/>直接用极简的<strong>单字 / 带调拼音词表</strong>（约 2500–5000 词条），用 <code>&lt;filler&gt;</code> 补齐到与音频帧等长，<strong>直接按通道拼接（Channel Concat）进 DiT</strong></td>
+          <td>直接在 <strong>100-band Log-Mel 频谱</strong> 上做 Flow Matching，最后用 <strong>Vocos / BigVGAN</strong> 声码器转 24 kHz 波形</td>
+          <td><strong>~93.75 Hz（10.6 ms/帧）</strong><br/>100 维 Mel</td>
+          <td>结构极轻（300M–1B 即可训出极准的中文），因为汉字已被展开成拼音/单字并与音频帧 1:1 绑死；但<strong>只能做纯语音</strong>，无法生成音乐与立体声环境音效。</td>
+        </tr>
+        <tr>
+          <td><strong>路线 3：LLM 自回归 + Flow-Matching 两阶段</strong><br/>· <strong>CosyVoice 2 / 3</strong><br/>· <strong>Fish-Speech 1.5</strong><br/>· <strong>GLM-4-Voice / Step-Audio</strong></td>
+          <td><strong>直接复用 Qwen2.5 / Tiktoken（Byte-level BPE，~15 万词表）</strong><br/>CosyVoice 2 与 Fish-Speech 专门去掉了早期的 G2P 拼音音素，直接把原始汉字喂给 Qwen 底座</td>
+          <td><strong>两段式（语义离散 + 声学连续）</strong>：<br/>1. 语义端：SenseVoice / Whisper 蒸馏出的 <strong>FSQ / VQ 离散语义 token</strong><br/>2. 声学端：小型 CFM 将离散 token 解为 Mel / 波形（HiFTNet / BigVGAN / DAC）</td>
+          <td>语义端：<strong>12.5–25 Hz</strong><br/>声学端：<strong>50–86 Hz</strong></td>
+          <td>中文韵律、气口、笑声极强（前半段由自回归 LLM 直接控制停顿与重音）；代价是链路分成两阶段，不能和音效、音乐或视频在同一个连续 DiT 里做单流联合去噪。</td>
+        </tr>
+        <tr>
+          <td><em>（对照）</em><strong>纯音乐 / 音效生成模型</strong><br/>· <strong>Stable Audio Open</strong><br/>· <strong>AudioX</strong></td>
+          <td><strong><code>T5-base</code>（SentencePiece，3.2 万词表）</strong>，走 Cross-Attention</td>
+          <td><strong>Oobleck 连续波形 VAE</strong>（Snake 激活，44.1 kHz 双声道合压）</td>
+          <td><strong>21.5 Hz（46 ms/帧）</strong><br/>64 维</td>
+          <td>音乐动态与空间感好，但 21.5 Hz 对语音辅音太粗，且子词 T5 + Cross-Attention 无法逐字对齐中文台词。</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="callout orange">
+      <div class="title">业界选型总结（为什么 Chrome 当前路线是对的）</div>
+      <ul style="margin-bottom:0">
+        <li><strong>Tokenizer 共识</strong>：只要不做外挂拼音转换（No-G2P），中文就必须用 <strong>Qwen / Tiktoken 系 Byte-level BPE + 强中文底座</strong>（如 H3、CosyVoice 2、Fish-Speech），或者退回单字节 <code>ByT5</code>（如 Meta Movie Gen Audio）。普通子词 SentencePiece（<code>umt5</code> / <code>Gemma</code>）配 Cross-Attention 只能做音效/音乐，做不好中文说话。</li>
+        <li><strong>Audio VAE 共识</strong>：抛弃“Mel-VAE + 外挂声码器”（原生 Ovi 路线），统一走向 <strong>DAC（Snake 编码）+ BigVGAN（抗混叠 GAN 解码）的端到端波形 VAE</strong>；帧率甜点就在 <strong>40 Hz（25 ms/帧）</strong>——低于 25 Hz（如 Oobleck 21.5 Hz）中文咬字和声调发糊，高于 80 Hz 则 20 秒长序列在 DiT 中算不动。</li>
+      </ul>
+    </div>
   </section>
 
   <!-- ========== 20 ========== -->

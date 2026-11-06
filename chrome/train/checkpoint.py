@@ -143,15 +143,22 @@ def has_checkpoint(run_dir: str | Path) -> bool:
     return (checkpoint_root(run_dir) / LATEST).is_file()
 
 
-def write_latest(run_dir: str | Path, step: int, keep: int) -> None:
+def write_latest(run_dir: str | Path, step: int, keep: int, keep_every: int = 0) -> None:
+    """Point ``latest`` at ``step`` and prune to the newest ``keep``; steps divisible by ``keep_every`` (> 0)
+    are milestones that pruning never removes (a rollback point before a late divergence)."""
     root = checkpoint_root(run_dir)
     tmp = root / f".{LATEST}.tmp"
     tmp.write_text(step_dir(run_dir, step).name + "\n")
     tmp.replace(root / LATEST)
     if keep > 0:
-        steps = sorted(p for p in root.glob("step_*") if p.is_dir())
+        steps = sorted(p for p in root.glob("step_*") if p.is_dir() and not _is_milestone(p, keep_every))
         for old in steps[:-keep]:
             shutil.rmtree(old, ignore_errors=True)
+
+
+def _is_milestone(path: Path, keep_every: int) -> bool:
+    match = re.match(r"^step_(\d+)$", path.name)
+    return keep_every > 0 and match is not None and int(match.group(1)) % keep_every == 0
 
 
 def drop_incomplete(run_dir: str | Path) -> list[Path]:

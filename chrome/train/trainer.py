@@ -1,8 +1,9 @@
 """Task-agnostic trainer: DDP or FSDP (``train.parallel``), bf16 autocast over fp32 master weights, AdamW, EMA,
 resumable data stream. What the batches are, the loss and the previews come from the task (``task.kind``).
 
-One step = ``grad_accum`` packed micro-batches per rank. Every ``log_every`` steps: loss (overall and per
-group, averaged over all ranks), LR, grad norm (total and per task group), throughput, and seconds per
+One step = ``grad_accum`` packed micro-batches per rank. Every ``log_every`` steps: loss (overall, per group
+and per σ bucket, averaged over all ranks), LR, grad norm (total and per task group), the task's weight
+probes (``mod/*``: AdaLN modulation magnitude at σ = 1 and 0.5 for T2A), throughput, and seconds per
 micro-batch in loading (data), conditioning (cond, split by the task's stages) and forward + backward (model).
 ``val_every``: loss on the source-balanced holdout set at fixed σ / noise. ``preview_every``: every rank renders its
 share of the preview items. ``ckpt_every``: sharded weights, EMA, optimizer and every rank's sampler state,
@@ -23,11 +24,14 @@ import torch
 import torch.distributed as dist
 from omegaconf import OmegaConf
 
+from chrome.flow.schedule import sigma_bucket, sigma_bucket_names
 from chrome.tasks.base import Generators, build_task
 from chrome.train import checkpoint as ckpt
 from chrome.train.dist import DistEnv, all_reduce_max, all_reduce_sum, barrier, init_distributed
 from chrome.train.parallel import EMA, build_parallel
 from chrome.train.tensorboard import TensorBoardLogger
+
+SIGMA_NAMES = sigma_bucket_names()
 
 
 def metric_keys(name: str) -> tuple[str, ...]:
@@ -278,12 +282,17 @@ class Trainer:
                 for value, group in zip(out.per_sample.tolist(), out.groups.tolist()):
                     for key in metric_keys(self.task.group_names[group]):
                         meter.add(f"loss/{key}", value)
+                if out.sigma is not None:
+                    for value, sigma in zip(out.per_sample.tolist(), out.sigma.tolist()):
+                        meter.add(f"loss_sigma/{SIGMA_NAMES[sigma_bucket(sigma)]}", value)
                 last_batch = batch["batch_id"]
                 self._last_inputs = prepared.inputs
 
             if (self.step + 1) % log_every == 0:
                 for name, params in self.task.grad_groups(self.model).items():
                     meter.add(f"gn/{name}", self.parallel.grad_sq_norm(params).sqrt().item())
+                for name, value in self.task.weight_probe(self.model).items():
+                    meter.add(name, value)
             grad_norm = self.parallel.clip_grad_norm(self.params, float(t["grad_clip"]))
             if torch.isfinite(grad_norm):
                 self.optimizer.step()
@@ -355,23 +364,29 @@ class Trainer:
         self.parallel.reshard(self.model)
         self.model.eval()
         totals = torch.zeros(2 + 2 * len(names), device=self.device, dtype=torch.float64)
+        by_sigma = torch.zeros(2, len(SIGMA_NAMES), device=self.device, dtype=torch.float64)
         done, last = 0, self._last_inputs
         for batch in self.val_loader:
             prepared = self.task.prepare(batch)
             with self._autocast():
                 out = self.task.loss(self.model, prepared.inputs, self._generators(-1, int(batch["batch_id"])))
-            for value, group in zip(out.per_sample.tolist(), out.groups.tolist()):
+            sigmas = out.sigma.tolist() if out.sigma is not None else [None] * len(out.groups)
+            for value, group, sigma in zip(out.per_sample.tolist(), out.groups.tolist(), sigmas):
                 if math.isfinite(value):
                     totals[0] += value
                     totals[1] += 1
                     totals[2 + group] += value
                     totals[2 + len(names) + group] += 1
+                    if sigma is not None:
+                        by_sigma[0, sigma_bucket(sigma)] += value
+                        by_sigma[1, sigma_bucket(sigma)] += 1
             done, last = done + 1, prepared.inputs
         while getattr(self.parallel, "kind", "") == "fsdp" and done < self._val_forwards and last is not None:
             with self._autocast():
                 self.task.loss(self.model, last, self._generators(-1, 0))
             done += 1
         all_reduce_sum(self.env, totals)
+        all_reduce_sum(self.env, by_sigma)
         self.parallel.reshard(self.model)
         self.model.train()
         result = {"event": "val", "step": self.step, "loss": (totals[0] / totals[1].clamp(min=1)).item()}
@@ -384,6 +399,9 @@ class Trainer:
         for key in sums:
             if counts[key] > 0:
                 result[f"loss/{key}"] = sums[key] / counts[key]
+        for i, name in enumerate(SIGMA_NAMES):
+            if by_sigma[1, i] > 0:
+                result[f"loss_sigma/{name}"] = (by_sigma[0, i] / by_sigma[1, i]).item()
         self._record(result)
         self.log(
             f"[val] step {self.step} loss {result['loss']:.4f} ({int(totals[1].item())} clips) | "
@@ -449,7 +467,7 @@ class Trainer:
                 },
                 path / ckpt.TRAINER,
             )
-            ckpt.write_latest(self.run_dir, self.step, int(self.t["keep_ckpts"]))
+            ckpt.write_latest(self.run_dir, self.step, int(self.t["keep_ckpts"]), int(self.t.get("keep_every") or 0))
             (path / ckpt.SAVE_DONE).write_text("ok\n")
         else:
             ckpt.wait_for_file(path / ckpt.SAVE_DONE, wait_min)

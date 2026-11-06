@@ -7,6 +7,7 @@ from dataclasses import asdict, dataclass, fields
 
 ADALN_KINDS = ("per_layer", "shared")
 TEXT_NORMS = ("none", "rmsnorm", "stats")
+TIME_NORMS = ("none", "rmsnorm")
 
 
 @dataclass(frozen=True)
@@ -20,6 +21,10 @@ class DiTConfig:
     # H3 sets the time MLP hidden width to hidden_size; null follows that.
     time_embed_hidden_size: int | None = None
     timestep_input_dim: int = 256
+    # Multiplies t = 1 − σ before the sinusoid (H3: 1; DiT / SD3 convention: 1000).
+    time_scale: float = 1.0
+    # none: H3. rmsnorm: gain-free RMSNorm on the time embedding, bounding every AdaLN input.
+    time_norm: str = "none"
     refiner_layers: int = 2
     text_dim: int = 5120
     audio_dim: int = 32
@@ -45,6 +50,8 @@ class DiTConfig:
             raise ValueError(f"adaln must be one of {ADALN_KINDS}, got {self.adaln!r}")
         if self.text_norm not in TEXT_NORMS:
             raise ValueError(f"text_norm must be one of {TEXT_NORMS}, got {self.text_norm!r}")
+        if self.time_norm not in TIME_NORMS:
+            raise ValueError(f"time_norm must be one of {TIME_NORMS}, got {self.time_norm!r}")
         if self.rope_dim > self.head_dim:
             raise ValueError(f"MM-RoPE rotates {self.rope_dim} dims but head_dim is {self.head_dim}")
 

@@ -121,7 +121,19 @@ class T2ATask(Task):
         return {
             "condition_proj": [p for n, p in named if n.startswith("condition_proj.")],
             "adaln": [p for n, p in named if "adaln" in n],
+            "final_layer": [p for n, p in named if n.startswith("final_layer.")],
+            "time_embedder": [p for n, p in named if n.startswith("time_embedder.")],
         }
+
+    @torch.no_grad()
+    def weight_probe(self, model: ChromeDiT) -> dict[str, float]:
+        from chrome.eval.stability import online_probe
+
+        def get(name: str) -> torch.Tensor:
+            p = model.get_parameter(name).detach()
+            return p.full_tensor() if hasattr(p, "full_tensor") else p
+
+        return online_probe(get, model.config)
 
     # ------------------------------------------------------------ data
 
@@ -144,7 +156,7 @@ class T2ATask(Task):
     def loss(self, model, inputs: T2AInputs, generators: Generators) -> LossOutput:
         sigma = self.sigma_sampler.sample(inputs.seq.num_samples, generator=generators.cpu)
         loss, per_sample = t2a_flow_loss(model, inputs, sigma, generators.device, self.reduction)
-        return LossOutput(loss, per_sample, self._metric_of[inputs.sources.cpu()])
+        return LossOutput(loss, per_sample, self._metric_of[inputs.sources.cpu()], sigma)
 
     # ------------------------------------------------------------ preview
 

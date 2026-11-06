@@ -51,6 +51,8 @@ class LossOutput:
     per_sample: torch.Tensor  # [N] detached, NaN where a sample has no target rows
     # [N] index into Task.group_names (per-source metrics; "<group>/<task>" names also roll up into <group>)
     groups: torch.Tensor
+    # [N] noise level per sample (σ = 1 pure noise); the trainer also reports loss per σ bucket.
+    sigma: torch.Tensor | None = None
 
 
 @dataclass
@@ -92,6 +94,11 @@ class Task(ABC):
 
     def grad_groups(self, model: nn.Module) -> dict[str, list[nn.Parameter]]:
         """Named parameter subsets whose gradient norm is logged next to the total."""
+        return {}
+
+    def weight_probe(self, model: nn.Module) -> dict[str, float]:
+        """Scalars computed from the current weights, logged every ``log_every`` steps. Collective under FSDP:
+        every rank calls it at the same step."""
         return {}
 
     def preview_items(self) -> list[Any]:

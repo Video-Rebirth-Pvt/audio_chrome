@@ -83,6 +83,8 @@ train:
   preview_every: 5000
   ckpt_every: 2000
   keep_ckpts: 3
+  # > 0: steps divisible by this are milestones that keep_ckpts never prunes (rollback points); 0 = off.
+  keep_every: 0
   # true: torch.distributed.checkpoint shards (smoke / 1B). false: one unsharded snapshot per step
   # (model.safetensors + ema.safetensors + optimizer.pt), no state/ directory.
   save_sharded: true
@@ -129,3 +131,7 @@ text_cache:
   stats_captions: 512
   # Cap rows per source (null: the whole train subset + holdout set).
   max_rows: null
+  # Split the unique captions into `shards` interleaved parts and fill part `shard` (one process per GPU,
+  # scripts/text/cache_text_multi.sh). Writes are atomic, so shards never collide.
+  shards: 1
+  shard: 0

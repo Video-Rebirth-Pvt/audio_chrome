@@ -13,21 +13,34 @@ from chrome.dit.attention import varlen_attention
 from chrome.dit.rope import apply_rope
 
 
-class TimeEmbedder(nn.Module):
-    """t ∈ [0, 1] (t = 1 − σ, 1 = clean) → sinusoid (cos | sin, max period 10⁴) → MLP."""
+def timestep_sinusoid(t: torch.Tensor, dim: int) -> torch.Tensor:
+    """[N] → [N, dim] fp32 (cos | sin, max period 10⁴)."""
+    half = dim // 2
+    freqs = torch.exp(-math.log(10000.0) * torch.arange(half, dtype=torch.float32, device=t.device) / half)
+    args = t.to(torch.float32)[:, None] * freqs[None]
+    return torch.cat([torch.cos(args), torch.sin(args)], dim=-1)
 
-    def __init__(self, input_dim: int, hidden_dim: int, out_dim: int):
+
+class TimeEmbedder(nn.Module):
+    """t ∈ [0, 1] (t = 1 − σ, 1 = clean) → sinusoid of ``scale``·t → MLP [→ RMSNorm without gain].
+
+    H3: scale 1, no norm. With t ∈ [0, 1] every sinusoid phase stays below 1 rad, so the MLP has to amplify
+    small input differences near σ = 1; ``scale`` = 1000 (DiT convention) or ``norm`` bound that path.
+    """
+
+    def __init__(self, input_dim: int, hidden_dim: int, out_dim: int, scale: float = 1.0, norm: bool = False,
+                 eps: float = 1e-5):
         super().__init__()
         self.frequency_embedding_size = input_dim
+        self.scale = float(scale)
         self.proj_in = nn.Linear(input_dim, hidden_dim, bias=True)
         self.proj_out = nn.Linear(hidden_dim, out_dim, bias=True)
+        self.norm = nn.RMSNorm(out_dim, eps=eps, elementwise_affine=False) if norm else None
 
     def forward(self, t: torch.Tensor) -> torch.Tensor:
-        half = self.frequency_embedding_size // 2
-        freqs = torch.exp(-math.log(10000.0) * torch.arange(half, dtype=torch.float32, device=t.device) / half)
-        args = t.to(torch.float32)[:, None] * freqs[None]
-        t_freq = torch.cat([torch.cos(args), torch.sin(args)], dim=-1)
-        return self.proj_out(F.silu(self.proj_in(t_freq.to(self.proj_in.weight.dtype))))
+        t_freq = timestep_sinusoid(t.to(torch.float32) * self.scale, self.frequency_embedding_size)
+        emb = self.proj_out(F.silu(self.proj_in(t_freq.to(self.proj_in.weight.dtype))))
+        return self.norm(emb) if self.norm is not None else emb
 
 
 class Attention(nn.Module):

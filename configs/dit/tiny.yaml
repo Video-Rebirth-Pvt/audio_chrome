@@ -9,6 +9,11 @@ dit:
   time_embed_dim: 128
   time_embed_hidden_size: null
   timestep_input_dim: 256
+  # t = 1 − σ is multiplied by time_scale before the sinusoid (H3: 1; DiT convention: 1000). time_norm:
+  # none (H3) | rmsnorm (gain-free, bounds every AdaLN input). Stability ablation, see
+  # docs/training_stability.html.
+  time_scale: 1.0
+  time_norm: none
   refiner_layers: 2
   # null: width of the configured text encoder (5120 for Qwen3-VL-32B).
   text_dim: null

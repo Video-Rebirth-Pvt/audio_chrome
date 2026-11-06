@@ -1,0 +1,59 @@
+# 1B T2A at 20 s on the multilingual mixture of t2a_10b_s20_ws_cv (VR-Foley, hifitts2, zhizhou, WorldSpeech
+# 30 locales / 9 languages, CommonVoice 16 locales), started from the EMA weights of the 15 s 1B run
+# (t2a_1b/20261102_155825, step 100000). Fresh AdamW, fresh data stream.
+#
+# Data settings match t2a_10b_s20_ws_cv exactly (20 s / 3 s, index_s20, exclude preview_set_s20.json,
+# sample_seed 2, silence_pad + language_balance as its 20261028 run), so its 51 indexes in index_s20 are
+# reused without a rebuild and 1B / 10B curves compare per language (loss/ws/*, loss/cv/*).
+# 60k steps × 232 clips ≈ 0.9 epoch of en / zh, 1.2-2.5 epochs of the balanced small languages.
+#
+# The 15 s source run diverged after ~94k steps at constant lr 2e-4 (docs/training_stability.html) and kept
+# only step 100000, already inside the divergence (grad_norm ~13 there; EMA 0.999 averages ~1k steps only).
+# Its EMA still carries the σ → 1 AdaLN blow-up: step 1 grad_norm ~12, almost all gn/final_layer. Hence
+# lr 1e-4 with cosine decay; watch grad_norm / gn/final_layer and train/mod/final_shift_t0 come down
+# (runbook thresholds in the doc). dit.time_norm / time_scale stay off: they change what the loaded weights mean.
+#
+# Output: outputs/train/t2a_1b_s20_ws_cv/<YYYYMMDD_HHMMSS>/{config.yaml, log.jsonl, tb/, checkpoints/, samples/}
+#
+# bash scripts/data/inspect_data.sh --config configs/train/t2a_1b_s20_ws_cv.yaml inspect.steps=60000 inspect.world_size=8   # no rebuild expected
+# GPUS=0,1,2,3,4,5,6 bash scripts/text/cache_text_multi.sh configs/train/t2a_1b_s20_ws_cv.yaml text_cache.stats_captions=0 text_cache.batch=256   # refill the ~25% missing captions (~2 h)
+# bash scripts/train/train_t2a.sh configs/train/t2a_1b_s20_ws_cv.yaml data.loader.subset=100 train.max_steps=20 train.run_name=t2a_1b_s20_ws_cv_dry
+# bash scripts/train/train_t2a.sh configs/train/t2a_1b_s20_ws_cv.yaml
+# Re-running the same command resumes the newest stamp of outputs/train/t2a_1b_s20_ws_cv.
+# bash scripts/train/diagnose_t2a.sh outputs/train/t2a_1b_s20_ws_cv
+# CUDA_VISIBLE_DEVICES=0 bash scripts/infer/infer_t2a.sh outputs/train/t2a_1b_s20_ws_cv infer.seconds=8 'infer.prompts=["[SPEECH]: <d>[Italian][Italian][Female][Adult] Buongiorno a tutti, oggi parliamo della storia di Roma.</d>"]'
+# bash scripts/train/tensorboard.sh outputs/train/t2a_1b_s20_ws_cv
+_base_: [t2a_1b.yaml, ../data/sources_t2a_ws_cv.yaml]
+
+paths:
+  # Also the training exclude list (data.exclude); must stay preview_set_s20.json for index_s20 to match.
+  preview_set: configs/eval/preview_set_s20.json
+
+audio:
+  max_seconds: 20
+  min_seconds: 3
+
+data:
+  index_root: ${paths.output_root}/data/index_s20
+  source_defaults:
+    sample_seed: 2
+  loader:
+    silence_pad:
+      enabled: true
+    language_balance:
+      enabled: true
+
+train:
+  run_name: t2a_1b_s20_ws_cv
+  # Weights only; a later relaunch with resume=auto continues this run's own checkpoints instead.
+  init_from: ${paths.output_root}/train/t2a_1b/20261102_155825/checkpoints/step_0100000
+  init_weights: ema
+  lr: 1.0e-4
+  lr_schedule: cosine
+  min_lr_ratio: 0.1
+  warmup_steps: 1000
+  max_steps: 60000
+
+preview:
+  # preview_set_s20.json plus WorldSpeech / CommonVoice holdout clips, one per language.
+  set: configs/eval/preview_set_s20_ws_cv.json

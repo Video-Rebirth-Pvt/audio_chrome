@@ -6,6 +6,7 @@
 # Usage (from anywhere):
 #   CUDA_VISIBLE_DEVICES=0 bash scripts/text/cache_text.sh configs/train/t2a_smoke.yaml
 #   CUDA_VISIBLE_DEVICES=0 bash scripts/text/cache_text.sh configs/train/t2a_smoke.yaml text.num_layers=32
+#   GPUS=0,1,2,3 bash scripts/text/cache_text_multi.sh configs/train/t2a_1b_s20_ws_cv.yaml text_cache.stats_captions=0   # one process per GPU
 #
 # Output: outputs/text_cache/<encoder fingerprint hash>/
 set -euo pipefail

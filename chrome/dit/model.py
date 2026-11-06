@@ -36,7 +36,9 @@ class ChromeDiT(nn.Module):
             self.register_buffer("text_mean", torch.zeros(c.text_dim))
             self.register_buffer("text_std", torch.ones(c.text_dim))
         self.condition_proj = nn.Linear(c.text_dim, hidden, bias=True)
-        self.time_embedder = TimeEmbedder(c.timestep_input_dim, c.time_hidden, c.time_embed_dim)
+        self.time_embedder = TimeEmbedder(
+            c.timestep_input_dim, c.time_hidden, c.time_embed_dim, c.time_scale, c.time_norm == "rmsnorm", c.norm_eps
+        )
         self.rope = MMRoPE(c.rope_freqs_per_axis, c.rope_theta)
         self.token_refiner = TokenRefiner(
             c.refiner_layers, hidden, c.num_heads, c.head_dim, c.ffn_hidden_size, c.norm_eps, c.attention

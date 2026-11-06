@@ -183,15 +183,20 @@ def cmd_text_cache(args) -> int:
         captions += [index.row(int(r))[1] for r in rows]
     if cfg["preview"].get("set"):
         captions += [e["caption"] for e in json.loads(Path(cfg["preview"]["set"]).read_text())]
-    ids = [torch.tensor(caption_ids(tokenizer, c), dtype=torch.long) for c in dict.fromkeys(captions)]
+    shards, shard = int(tc.get("shards") or 1), int(tc.get("shard") or 0)
+    if not 0 <= shard < shards:
+        raise SystemExit(f"text_cache.shard={shard} not in [0, {shards})")
+    unique = list(dict.fromkeys(captions))
+    ids = [torch.tensor(caption_ids(tokenizer, c), dtype=torch.long) for c in unique[shard::shards]]
     todo = [i for i in ids if not encoder.contains(i)]
-    print(f"[text-cache] {len(ids)} unique captions, {len(todo)} to encode → {encoder.dir}")
+    print(f"[text-cache] shard {shard}/{shards}: {len(ids)} unique captions, {len(todo)} to encode → {encoder.dir}")
     started = time.perf_counter()
     batch = int(tc["batch"])
     for start in range(0, len(todo), batch):
         encoder.encode(todo[start : start + batch])
         print(f"[text-cache] {min(start + batch, len(todo))}/{len(todo)} ({time.perf_counter() - started:.0f}s)", flush=True)
-    write_text_stats(encoder, ids[1 : 1 + int(tc["stats_captions"])])
+    if shard == 0:
+        write_text_stats(encoder, ids[1 : 1 + int(tc["stats_captions"])])
     return 0
 
 

@@ -347,6 +347,7 @@ Chrome-10B/
 ├── requirements.txt
 ├── docs/chrome_pipeline.html         本工程链路说明（数据处理 / VAE / DiT / RoPE / 条件）
 ├── docs/minimax_h3_analysis.html     H3 分析笔记
+├── docs/training_stability.html      训练稳定性：1B 后期发散复盘、监控指标、告警手册
 ├── chrome/
 │   ├── spec.py                       AudioSpec：秒 ↔ 采样点 ↔ 帧 ↔ 行
 │   ├── config.py                     load_config：_base_ 继承 + 插值 + 命令行覆盖
@@ -394,7 +395,8 @@ Chrome-10B/
 │   │   ├── checkpoint.py             run 目录、DCP 存取、load_weights、export_weights
 │   │   ├── trainer.py                与任务无关的 Trainer
 │   │   └── cli.py                    train / infer / text-cache / export
-│   └── eval/recon.py                 si_sdr、mel_l1、log_stft_l1、highband_ratio、stereo_report、clip_metrics
+│   ├── eval/recon.py                 si_sdr、mel_l1、log_stft_l1、highband_ratio、stereo_report、clip_metrics
+│   └── eval/stability.py             各 t 下的 AdaLN 调制幅度、Adam 能量分布、grad_norm 趋势（diagnose_t2a.sh）
 ├── configs/
 │   ├── _base_/{audio_spec,paths}.yaml
 │   ├── vae/model_h3.yaml             H3 VAE 结构，键名对应 AudioVAEConfig 的字段
@@ -409,6 +411,7 @@ Chrome-10B/
 │   ├── train/t2a_base.yaml           task / layout / flow / train / preview / infer / text_cache 全部参数
 │   ├── train/t2a_smoke.yaml          tiny + 500 条，DDP
 │   ├── train/t2a_1b.yaml             1B 消融基线，FSDP
+│   ├── train/t2a_1b_s20_ws_cv.yaml   1B，20 s 多语言（数据与 t2a_10b_s20_ws_cv 一致），从 t2a_1b step 100k 的 EMA 续训
 │   ├── train/t2a_10b.yaml            10B，FSDP（多机时 shard_size=8 即 HSDP）
 │   ├── train/t2a_10b_s20.yaml        10B，20 s，从 t2a_10b 的 EMA 初始化
 │   ├── train/t2a_10b_s20_ws.yaml     10B，20 s，加入 WorldSpeech，从 t2a_10b_s20 的 EMA 初始化
@@ -418,13 +421,16 @@ Chrome-10B/
 │   ├── env.sh                        PYTHON、PYTHONPATH
 │   ├── vae/check_h3_parity.sh
 │   ├── data/{migrate_audio,repack_audio,prepare_commonvoice,build_index,inspect_data,bench_loader,check_data_pipeline}.sh
+│   ├── data/export_worldspeech_jsonl.sh  WorldSpeech → 每个 locale 一个 CV 风格 jsonl（path 为 arrow 引用）；--check 用 jsonl 重建索引并与 index_s20 比对
 │   ├── text/cache_text.sh            预填文本缓存 + 写 stats.safetensors
+│   ├── text/cache_text_multi.sh      多卡并行预填（每卡一个分片，text_cache.shards / shard）
 │   ├── dit/check_t2a_stack.sh        S2 单测（CPU 即可）
 │   ├── train/train_t2a.sh            torchrun 启动，单机 / 多机
 │   ├── train/export_t2a.sh           checkpoint → 单文件 safetensors
 │   ├── train/check_t2a_smoke.sh      S2 端到端检查（8 卡）
+│   ├── train/diagnose_t2a.sh         训练稳定性诊断（CPU，读 checkpoint + log.jsonl）
 │   └── infer/infer_t2a.sh
-├── tests/{test_h3_parity,test_data_pipeline,test_t2a_stack,test_t2a_e2e}.py
+├── tests/{test_h3_parity,test_data_pipeline,test_t2a_stack,test_t2a_e2e,test_stability}.py
 └── outputs/                          运行产物；数据索引 outputs/data/index/，文本缓存 outputs/text_cache/，训练 outputs/train/
 
 ## 配置和脚本约定
@@ -450,6 +456,10 @@ Chrome-10B/
 - root 模块不 reshard 的话，no-grad 前向之后会一直留着 gather 好的旧权重，EMA 换权重会失效。
 - 10B 关掉激活重算会 OOM（16k token/卡）。
 - 带 `log.jsonl` 的 run 目录重跑同一命令会续训（`train.resume=auto`）；要从头开始，加 `train.resume=null` 或换 `train.run_name`。
+- 恒定 lr 2e-4 的 1B 在 94k 步后发散：σ → 1 时的 AdaLN 调制涨到约 400，梯度 99.96% 集中在 `final_layer.audio_out`。`grad_clip` 挡不住（Adam 对梯度尺度不敏感）。现在的 1B 配置改用余弦 lr 加 `keep_every` 里程碑；要盯 `mod/final_shift_t0`、`gn/final_layer`、`loss_sigma/*`，并用 `scripts/train/diagnose_t2a.sh` 检查。详见 `docs/training_stability.html`。
+- 那次 1B 只留下了 step 100000，而它已经在发散区里（grad_norm 约 13；EMA 0.999 只平均约 1k 步）。从它的 EMA 续训时，第 1 步 grad_norm 约 12，几乎全在 `gn/final_layer`。
+- `WorldSpeech/jsonl_chrome/` 里的数值保留 3 位小数。cer / snr / dnsmos_ovr 舍入后，过阈值的结果会变，所以从这份 jsonl 建的 ws_* 索引和 `index_s20` 约有 0.4% 的行不同。需要逐行一致时，用 `--decimals -1` 导出全精度版本。
+- `outputs/text_cache/52d74b8f6762` 被误删过约 22% 的前缀目录（2026-11-05），1B / 10B 多语言混合约有 25% 的 caption 要重新编码。缺口用 `cache_text_multi.sh` 补；`stats.safetensors` 还在，补的时候加 `text_cache.stats_captions=0`，不要覆盖它。
 
 ## 环境与命令
 
@@ -474,6 +484,10 @@ bash scripts/data/check_data_pipeline.sh
 bash scripts/data/build_index.sh
 bash scripts/data/build_index.sh data.only=[zhizhou] data.build.force=true
 
+# WorldSpeech 导出 jsonl（训练仍读 qa_sidecar parquet + blobs）；再用 jsonl 重建指定索引，与 index_s20 比对
+bash scripts/data/export_worldspeech_jsonl.sh
+bash scripts/data/export_worldspeech_jsonl.sh --check ws_ar_bh ws_en_us
+
 # 每个源的行数、时长、丢弃原因、长度分布、混合后的占比和 epoch 数
 bash scripts/data/inspect_data.sh inspect.world_size=64 inspect.steps=300000
 
@@ -487,6 +501,8 @@ bash scripts/train/check_t2a_smoke.sh --keep
 
 # 预填文本缓存并写 text stats（一张卡，第一次会加载 Qwen3-VL-32B/50）
 CUDA_VISIBLE_DEVICES=0 bash scripts/text/cache_text.sh configs/train/t2a_smoke.yaml
+# 多卡并行补缓存（只补缺的；保留现有 stats.safetensors）
+GPUS=0,1,2,3,4,5,6 bash scripts/text/cache_text_multi.sh configs/train/t2a_1b_s20_ws_cv.yaml text_cache.stats_captions=0 text_cache.batch=256
 
 # 训练：默认用所有可见卡；同一命令重跑即续训
 bash scripts/train/train_t2a.sh configs/train/t2a_smoke.yaml                                   # tiny，500 条，DDP
@@ -494,6 +510,7 @@ bash scripts/train/train_t2a.sh configs/train/t2a_smoke.yaml train.parallel.kind
 bash scripts/train/train_t2a.sh configs/train/t2a_1b.yaml                                      # 1B，FSDP
 bash scripts/train/train_t2a.sh configs/train/t2a_1b.yaml dit.adaln=shared train.run_name=t2a_1b_shared
 bash scripts/train/train_t2a.sh configs/train/t2a_1b.yaml dit.text_norm=stats dit.text_clip=8 train.run_name=t2a_1b_stats
+bash scripts/train/train_t2a.sh configs/train/t2a_1b_s20_ws_cv.yaml                            # 1B 多语言续训，60k 步
 bash scripts/train/train_t2a.sh configs/train/t2a_10b.yaml data.loader.subset=100 train.max_steps=20 train.run_name=t2a_10b_dry
 bash scripts/train/train_t2a.sh configs/train/t2a_10b.yaml                                     # 10B，单机 8 卡 FSDP
 # 多机（每台机器各跑一次，NODE_RANK 不同）：机内分片、机间复制（HSDP）
@@ -506,6 +523,11 @@ CUDA_VISIBLE_DEVICES=0 bash scripts/infer/infer_t2a.sh outputs/train/t2a_smoke i
 # 导出单文件 fp32 权重：<run>/checkpoints/<step>/ema.safetensors
 bash scripts/train/export_t2a.sh outputs/train/t2a_10b
 bash scripts/train/export_t2a.sh outputs/train/t2a_10b --checkpoint 2000 --weights model
+
+# 训练稳定性诊断（CPU）：grad_norm 趋势、各 t 下的 AdaLN 调制幅度、Adam 能量分布；自检约 3 秒
+bash scripts/train/diagnose_t2a.sh outputs/train/t2a_1b --optimizer
+bash scripts/train/diagnose_t2a.sh outputs/train/t2a_10b_s20_ws_cv --weights model
+python tests/test_stability.py
 ```
 
 在代码里使用：

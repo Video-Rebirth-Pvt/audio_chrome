@@ -23,7 +23,7 @@ data:
   sources:
     - name: music
       task: music
-      max_records: 2000000
+      max_records: 1200000
       # A cut-off song plus silence sounds wrong; drop the tail instead.
       fit: crop
       columns: {caption: resp_new}
