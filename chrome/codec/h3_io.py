@@ -19,6 +19,7 @@ from safetensors.torch import load_file, save_file
 
 from chrome.codec.audio_vae import AudioVAEConfig, ChromeAudioVAE
 from chrome.codec.whitening import LatentStats
+from chrome.paths import resolve_path
 
 DIFFUSERS_CLASS = "AutoencoderKLMiniMaxH3Audio"
 DIFFUSERS_WEIGHTS = "diffusion_pytorch_model.safetensors"
@@ -75,7 +76,7 @@ def _diffusers_config(directory: Path, config: dict) -> tuple[AudioVAEConfig, Pa
 
 def read_h3_component(directory: str | Path) -> tuple[AudioVAEConfig, LatentStats, Path]:
     """Architecture, latent statistics and weight file of one audio_vae directory."""
-    directory = Path(directory)
+    directory = resolve_path(directory)
     config = _read_json(directory / "config.json")
     if "source_metadata_path" in config:
         vae_config, weights = _bundle_config(directory, config)

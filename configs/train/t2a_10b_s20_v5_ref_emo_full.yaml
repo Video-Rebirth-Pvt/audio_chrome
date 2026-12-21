@@ -1,0 +1,57 @@
+# 10B Stage-2 FULL Emotion Control + Zero-Shot Voice Cloning initialized from v5 step_0013000 EMA.
+#
+# Key adjustments over the v4-initialized run (`t2a_10b_s20_ref_emo_full.yaml`):
+#   - Base checkpoint: `v5` `step_0013000` EMA (stronger multilingual floor across ja / ar / yue / ko).
+#   - Peak LR lowered to `1.8e-5` (from `2.5e-5`): v5 step_0013000 has already annealed to lr=1.34e-5
+#     with `final_scale_t0 ~141` (vs ~82 on v4 step_0005000); a gentler 1.8e-5 peak avoids overshooting
+#     high-noise AdaLN scales and protects v5's multilingual gains while adapting smoothly to ref+emo.
+#   - Slightly higher `p_both: 0.55` / `p_text_only: 0.30`: the other 55 non-ref sources already provide
+#     ample text-only speech/audio coverage, so raising `p_both` increases effective ref-conditioned gradient
+#     signal without modifying the rectified-flow MSE loss objective.
+#   - Reuses ALL 59 indexes in `outputs/data/index_s20_strict_qwen_v5/` with ZERO rebuild.
+#
+# Output: outputs/train/t2a_10b_s20_v5_ref_emo_full/<YYYYMMDD_HHMMSS>/{config.yaml, log.jsonl, tb/, checkpoints/, samples/}
+#
+# Executable commands:
+#   # 1. 20-step smoke test on pod
+#   bash scripts/train/train_t2a.sh configs/train/t2a_10b_s20_v5_ref_emo_full.yaml data.loader.subset=200 train.max_steps=20 train.val_every=10 train.preview_every=20 train.ckpt_every=20 train.run_name=t2a_10b_s20_v5_ref_emo_full_dry
+#   # 2. Full 10B Stage-2 training from v5 step_0013000 EMA (8x GPU)
+#   bash scripts/train/train_t2a.sh configs/train/t2a_10b_s20_v5_ref_emo_full.yaml
+#   # 3. Live TensorBoard (includes train/*, val/*, asr/*, ref_eval/*)
+#   bash scripts/train/tensorboard.sh outputs/train/t2a_10b_s20_v5_ref_emo_full
+#   # 4. Live --watch Ref+Emo+ASR+SIM+DNSMOS evaluator (auto-generates review_step_*.html + ref_eval_log.jsonl)
+#   CUDA_VISIBLE_DEVICES=0 nohup bash scripts/eval/ref_emo_preview.sh outputs/train/t2a_10b_s20_v5_ref_emo_full --watch \
+#     > outputs/train/t2a_10b_s20_v5_ref_emo_full/ref_eval_watch.log 2>&1 &
+#   # 5. Dual-scale (cfg_scale, cfg_ref) Pareto sweep on a candidate checkpoint
+#   CUDA_VISIBLE_DEVICES=0 bash scripts/eval/sweep_cfg_ref.sh --ckpt outputs/train/t2a_10b_s20_v5_ref_emo_full/checkpoints/step_0005000
+_base_: [t2a_10b_s20_ref_emo_full.yaml]
+
+train:
+  run_name: t2a_10b_s20_v5_ref_emo_full
+  init_from: ${paths.output_root}/train/t2a_10b_s20_ws_cv_cot_strict_qwen_v5/20261202_043251/checkpoints/step_0013000
+  init_weights: ema
+  seed: 2031
+  grad_accum: 2
+  # Calibrated for v5 step_0013000 (lr=1.34e-5, final_scale_t0 ~141): enough headroom to learn
+  # ref+emo fast without destabilizing v5's multilingual convergence.
+  lr: 1.8e-5
+  lr_schedule: cosine
+  min_lr_ratio: 0.1
+  warmup_steps: 1000
+  max_steps: 30000
+  ema_decay: 0.9995
+  ckpt_every: 1000
+  keep_ckpts: 1
+  keep_every: 5000
+
+data:
+  loader:
+    ref_audio:
+      enabled: true
+      min_seconds: 3
+      max_seconds: 6
+      # Higher p_both (0.55) because the 55 non-ref sources already anchor text-only generation.
+      p_both: 0.55
+      p_text_only: 0.30
+      p_ref_only: 0.05
+      p_drop_both: 0.10

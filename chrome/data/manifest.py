@@ -29,6 +29,7 @@ from chrome.data.blobs import (
     embedded_audio_column,
     null_audio_rows,
 )
+from chrome.paths import canonical_path_key, resolve_path, resolve_path_str
 
 # Field that receives the blob ref when the manifest itself holds no audio.
 BLOB_AUDIO_KEY = "audio"
@@ -44,6 +45,14 @@ def _ordered(preferred, defaults: tuple[str, ...]) -> tuple[str, ...]:
     return tuple(dict.fromkeys(keys + list(defaults)))
 
 
+def _optional_keys(preferred) -> tuple[str, ...]:
+    if not preferred:
+        return ()
+    if isinstance(preferred, str):
+        return (preferred,)
+    return tuple(str(k) for k in preferred if k)
+
+
 @dataclass(frozen=True)
 class Columns:
     """Candidate keys per field; the configured name comes first, then the VR-Foley fallbacks."""
@@ -52,6 +61,12 @@ class Columns:
     caption: tuple[str, ...] = CAPTION_KEYS
     duration: tuple[str, ...] = DURATION_KEYS
     sample_rate: tuple[str, ...] = SAMPLE_RATE_KEYS
+    ref_audio: tuple[str, ...] = ()
+    ref_duration: tuple[str, ...] = ()
+    ref_start: tuple[str, ...] = ()
+    ref_end: tuple[str, ...] = ()
+    caption_emo: tuple[str, ...] = ()
+    caption_emo_style: tuple[str, ...] = ()
 
     @classmethod
     def from_config(cls, columns: Mapping | None) -> "Columns":
@@ -61,6 +76,12 @@ class Columns:
             caption=_ordered(columns.get("caption"), CAPTION_KEYS),
             duration=_ordered(columns.get("duration"), DURATION_KEYS),
             sample_rate=_ordered(columns.get("sample_rate"), SAMPLE_RATE_KEYS),
+            ref_audio=_optional_keys(columns.get("ref_audio")),
+            ref_duration=_optional_keys(columns.get("ref_duration")),
+            ref_start=_optional_keys(columns.get("ref_start")),
+            ref_end=_optional_keys(columns.get("ref_end")),
+            caption_emo=_optional_keys(columns.get("caption_emo")),
+            caption_emo_style=_optional_keys(columns.get("caption_emo_style")),
         )
 
 
@@ -76,15 +97,49 @@ def _is_range(spec) -> bool:
     return isinstance(spec, Mapping) and any(key in spec for key in ("min", "max", "allow_missing"))
 
 
+def _lookup_path(row: Mapping, key: str):
+    """Flat lookup first, then dot-separated nested dict lookup (e.g. ``qwen_asr_check.cer``)."""
+    if key in row:
+        return row[key]
+    if "." not in key:
+        return None
+    cur = row
+    for part in key.split("."):
+        if not isinstance(cur, Mapping) or part not in cur:
+            return None
+        cur = cur[part]
+    return cur
+
+
+def _row_value(row: Mapping, key: str):
+    """Resolve a ``keep`` key: flat field, dot-nested field, or numeric ratio ``num/den``."""
+    val = _lookup_path(row, key)
+    if val is not None or "/" not in key:
+        return val
+    num_key, den_key = key.split("/", 1)
+    num, den = _lookup_path(row, num_key), _lookup_path(row, den_key)
+    if num in (None, "") or den in (None, ""):
+        return None
+    try:
+        num_f, den_f = float(num), float(den)
+    except (TypeError, ValueError):
+        return None
+    if math.isnan(num_f) or math.isnan(den_f) or den_f <= 0:
+        return None
+    return num_f / den_f
+
+
 def keep_check(row: Mapping, keep: Mapping) -> tuple[str | None, list[str]]:
     """(first field that fails ``keep``, or None; range fields that passed only because the value is missing).
 
     Exact match or any of a list (compared as strings), or ``{min, max, allow_missing}``: null, "" and NaN
-    are missing and pass a range unless ``allow_missing: false``; a null min / max is no bound.
+    are missing and pass a range unless ``allow_missing: false``; a null min / max is no bound. Keys support
+    flat fields, dot-separated nested dicts (``qwen_asr_check.cer``), and numeric ratios
+    (``active_duration/src_duration``).
     """
     missing: list[str] = []
     for key, spec in keep.items():
-        value = row.get(key)
+        value = _row_value(row, key)
         if isinstance(spec, Sequence) and not isinstance(spec, str):
             if str(value) not in {str(s) for s in spec}:
                 return key, missing
@@ -125,7 +180,7 @@ class Chunk:
 
 def manifest_files(path: str | Path, include: str | None = None) -> list[Path]:
     """A file, or the manifests in a directory whose names match ``include`` (a glob, e.g. ``train-*``)."""
-    root = Path(path)
+    root = resolve_path(path)
     if root.is_dir():
         files = sorted(
             p for p in root.iterdir()
@@ -142,8 +197,8 @@ def manifest_files(path: str | Path, include: str | None = None) -> list[Path]:
 
 
 def sidecar_path(sidecar: str | Path, file: str | Path) -> Path:
-    file = Path(file)
-    return Path(sidecar) / file.parent.name / file.name
+    file = resolve_path(file)
+    return resolve_path(sidecar) / file.parent.name / file.name
 
 
 def plan_chunks(
@@ -177,11 +232,11 @@ def plan_chunks(
 def _sidecar_rows(chunk: Chunk, first: int, count: int) -> list[dict]:
     import pyarrow.parquet as pq
 
-    path = Path(chunk.sidecar)
+    path = resolve_path(chunk.sidecar)
     if not path.is_file():
         raise FileNotFoundError(f"no sidecar {path} for {chunk.path}")
     table = pq.read_table(path)
-    total = pq.ParquetFile(chunk.path).metadata.num_rows
+    total = pq.ParquetFile(resolve_path(chunk.path)).metadata.num_rows
     if table.num_rows != total:
         raise ValueError(f"sidecar {path} has {table.num_rows} rows, {chunk.path} has {total}")
     return table.slice(first, count).to_pylist()
@@ -190,22 +245,24 @@ def _sidecar_rows(chunk: Chunk, first: int, count: int) -> list[dict]:
 def _parquet_rows(chunk: Chunk) -> Iterator[dict]:
     import pyarrow.parquet as pq
 
-    handle = pq.ParquetFile(chunk.path)
+    chunk_path = resolve_path_str(chunk.path)
+    chunk_blob = resolve_path_str(chunk.blob) if chunk.blob else None
+    handle = pq.ParquetFile(chunk_path)
     meta = handle.metadata
     first = sum(meta.row_group(g).num_rows for g in range(chunk.start))
     audio = embedded_audio_column(handle.schema_arrow)
     columns = None if audio is None else [n for n in handle.schema_arrow.names if n != audio]
     rows = handle.read_row_groups(list(range(chunk.start, chunk.stop)), columns=columns).to_pylist()
-    if audio is not None or chunk.blob:
+    if audio is not None or chunk_blob:
         if audio is not None:
-            check_blob(chunk.path, chunk.blob, meta.num_rows)
+            check_blob(chunk_path, chunk_blob, meta.num_rows)
         else:
             keys = {k: [row.get(k) for row in rows] for k in KEY_COLUMNS if k in handle.schema_arrow.names}
-            check_blob_rows(chunk.blob, meta.num_rows, first, keys)
-        empty = set(null_audio_rows(chunk.blob, first, len(rows)))
+            check_blob_rows(chunk_blob, meta.num_rows, first, keys)
+        empty = set(null_audio_rows(chunk_blob, first, len(rows)))
         key = audio if audio is not None else BLOB_AUDIO_KEY
         for i, row in enumerate(rows):
-            row[key] = None if i in empty else blob_ref(chunk.blob, first + i)
+            row[key] = None if i in empty else blob_ref(chunk_blob, first + i)
     if chunk.sidecar:
         for i, (row, extra) in enumerate(zip(rows, _sidecar_rows(chunk, first, len(rows)))):
             index = extra.get("row_index")
@@ -223,7 +280,7 @@ def iter_rows(chunk: Chunk) -> Iterator[dict | None]:
     if chunk.kind == "parquet":
         yield from _parquet_rows(chunk)
         return
-    with open(chunk.path, "rb") as handle:
+    with open(resolve_path_str(chunk.path), "rb") as handle:
         position = chunk.start
         if position > 0:
             # Land on the first line that starts at or after ``start``.
@@ -263,5 +320,5 @@ def manifest_stamp(
                 if part is None:
                     continue
                 stat = part.stat()
-                stamps.append((str(part), stat.st_size, stat.st_mtime_ns))
+                stamps.append((canonical_path_key(part), stat.st_size, stat.st_mtime_ns))
     return stamps

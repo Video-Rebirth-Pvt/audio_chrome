@@ -104,6 +104,10 @@ preview:
   sampler: euler
   steps: 50
   cfg_scale: 4.0
+  # Optional decoupled reference-audio CFG scale (null = same as cfg_scale).
+  cfg_ref: null
+  # Optional stronger text-only CFG scale for items without ref_audio (null = same as cfg_scale).
+  cfg_scale_no_ref: null
   seed: 0
   # Captions per packed sequence; every rank renders an equal share of the items.
   batch: 8
@@ -112,13 +116,15 @@ preview:
 infer:
   checkpoint: latest
   weights: ema
-  # Captions, or {caption, seconds, name} entries; or a JSON / JSONL file of such entries.
+  # Captions, or {caption, seconds, name, ref_audio} entries; or a JSON / JSONL file of such entries.
   prompts: []
   prompt_file: null
   seconds: 10
   sampler: euler
   steps: 50
   cfg_scale: 4.0
+  cfg_ref: null
+  cfg_scale_no_ref: null
   seed: 0
   batch: 8
   # null: <run_dir>/infer

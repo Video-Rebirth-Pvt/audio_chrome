@@ -1,0 +1,91 @@
+# 10B Stage-2 v6 ALL-MODAL High-Ref-Exposure T2A (Speech ZH/EN + Music Ref + SFX Ref).
+#
+# Warm-started from the v5 Stage-2 Ref+Emo peak checkpoint (`t2a_10b_s20_v5_ref_emo_full/.../step_0020000` EMA).
+# Key upgrades over v5 (`t2a_10b_s20_v5_ref_emo_full.yaml`):
+#   1. Effective ref exposure lifted 4x: from 16.1% -> ~64% (text+ref 56%, ref_only 7.8%, text_only 26%, uncond 10%).
+#      - Disables aggressive `language_balance` (which previously gave 60% budget to 12 non-ref minor languages).
+#      - Shifts `ref_audio` 4-way dropout from `0.55/0.30/0.05/0.10` to `0.72/0.08/0.10/0.10`, boosting `v_r` 5.8x.
+#   2. Expands zero-shot acoustic cloning to Music (14%, `music_ref`) and SFX (10% `freesound_ref` + 2% `audioset`)
+#      via non-overlapping same-track / same-recording sibling slice pairing.
+#   3. Closes the EN speaker-diversity gap by adding `cv_en_ref` (11%, 46,325 natural multi-accent English speakers,
+#      capped at 200 clips/speaker) alongside `hifitts2_ref` (14%) and `cot_en_ref_emo` (7%).
+#   4. Reuses all 20 existing indexes in `outputs/data/index_s20_strict_qwen_v5/` with ZERO rebuild; only builds
+#      indexes for `music_ref`, `freesound_ref`, and `cv_en_ref`.
+#
+# Output: outputs/train/t2a_10b_s20_v6_ref_allmodal/<YYYYMMDD_HHMMSS>/{config.yaml, log.jsonl, tb/, checkpoints/, samples/}
+#
+# Executable commands:
+#   # 1. Prepare the 3 new ref-paired JSONLs (already built under outputs/data/ref_emo_v6/)
+#   bash scripts/data/prepare_ref_emo.sh --skip-cot --with-cv-en --with-music --with-freesound --out-dir outputs/data/ref_emo_v6
+#   # 2. Clean CoT ZH/EN multi-speaker refs on 8x GPU (Stage-1 + Stage-2 Target-Guided) + rebuild CoT indexes
+#   bash scripts/data/clean_cot_purity_8gpu.sh --skip-stage1
+#   # 3. Verify effective mixture, ref share, and epoch counts over the 20k horizon
+#   bash scripts/data/inspect_data.sh --config configs/train/t2a_10b_s20_v6_ref_allmodal.yaml inspect.world_size=8 inspect.grad_accum=2 inspect.steps=20000
+#   # 4. 20-step smoke test on pod
+#   bash scripts/train/train_t2a.sh configs/train/t2a_10b_s20_v6_ref_allmodal.yaml data.loader.subset=200 train.max_steps=20 train.val_every=10 train.preview_every=20 train.ckpt_every=20 train.run_name=t2a_10b_s20_v6_ref_allmodal_dry
+#   # 5. Full 10B Stage-2 v6 training warm-started from v5_ref_emo_full step_0020000 EMA (8x GPU)
+#   bash scripts/train/train_t2a.sh configs/train/t2a_10b_s20_v6_ref_allmodal.yaml
+#   # 6. Live TensorBoard
+#   bash scripts/train/tensorboard.sh outputs/train/t2a_10b_s20_v6_ref_allmodal
+_base_: [t2a_10b_s20_ref_emo.yaml, ../data/sources_t2a_v6_ref_allmodal.yaml]
+
+train:
+  run_name: t2a_10b_s20_v6_ref_allmodal
+  init_from: ${paths.output_root}/train/t2a_10b_s20_v5_ref_emo_full/20261204_100608/checkpoints/step_0020000
+  init_weights: ema
+  seed: 2042
+  grad_accum: 2
+  # Warm-start from v5_ref_emo_full step_0020000 EMA (EN SIM-o 69.48%, ZH SIM-o 81.46%, all-modal val/loss min):
+  # gentle 1.5e-5 peak with 500-step warmup absorbs music/sfx/cv_en ref rapidly without disturbing speech cloning.
+  lr: 1.5e-5
+  lr_schedule: cosine
+  min_lr_ratio: 0.1
+  warmup_steps: 500
+  max_steps: 20000
+  ema_decay: 0.9995
+  ckpt_every: 1000
+  keep_ckpts: 1
+  keep_every: 5000
+
+data:
+  index_root: ${paths.output_root}/data/index_s20_strict_qwen_v5
+  loader:
+    silence_pad:
+      enabled: true
+    # Disabled: explicit weights in `sources_t2a_v6_ref_allmodal.yaml` set exact 32/32/14/12/10% quotas.
+    language_balance:
+      enabled: false
+    ref_audio:
+      enabled: true
+      min_seconds: 3
+      max_seconds: 6
+      # High ref exposure: ~64% of all training samples enter DiT with ref (~56% text+ref, ~8% ref_only),
+      # while non-ref sources + 8% dropout maintain a ~26% text-only anchor and 10% unconditional floor.
+      p_both: 0.72
+      p_text_only: 0.08
+      p_ref_only: 0.10
+      p_drop_both: 0.10
+      # Drop static gender/age tags ([Male/Female], [Young/Adult/Senior]) on 50% of p_both speech samples so DiT extracts
+      # voice identity from ref_audio while strictly preserving [Language][Region], emotion/style, and paralinguistic tags.
+      attr_tag_drop_p: 0.50
+      # Shorten non-speech (music_ref / freesound_ref) long captions to sentence 1 on 50% of p_both samples so DiT pulls
+      # acoustic timbre, reverb, and mix texture from ref_audio while matching concise real-world user prompts.
+      non_speech_short_caption_p: 0.50
+    emotion_caption:
+      enabled: true
+      p_plain: 0.05
+      p_coarse: 0.50
+      p_style: 0.45
+
+preview:
+  set: configs/eval/preview_set_v6_ref.json
+  # Verified Pareto sweet spot on v5 step_0015000 (`rot 2.0/3.5`: ZH 80.7% / Qwen 1.58% / clip 1.6%;
+  # for max voice-cloning SIM-o during offline eval, sweep `2.0/4.0` in `ref_over_text` or `text_over_ref`).
+  cfg_scale: 2.0
+  cfg_ref: 3.5
+  cfg_mode: ref_over_text
+
+infer:
+  cfg_scale: 2.0
+  cfg_ref: 3.5
+  cfg_mode: ref_over_text

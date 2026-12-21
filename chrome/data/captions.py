@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from chrome.paths import resolve_path_str
+
 # Unconditional caption for CFG. H3's default negative_prompt; "" would encode to zero tokens.
 NULL_CAPTION = " "
 
@@ -16,7 +18,7 @@ def load_caption_tokenizer(path: str | Path):
     """
     from transformers import AutoTokenizer
 
-    return AutoTokenizer.from_pretrained(str(path)).backend_tokenizer
+    return AutoTokenizer.from_pretrained(resolve_path_str(path)).backend_tokenizer
 
 
 def caption_ids(tokenizer, text: str) -> list[int]:

@@ -228,6 +228,24 @@ def check_keep() -> None:
     got = [keep_check(row, keep) for row, _ in rows]
     check("keep: lists, ranges, NaN / null / '' as missing, null bound", got == [want for _, want in rows], got=got)
 
+    nested_keep = {
+        "qwen_asr_check.cer": {"max": 0.05, "allow_missing": False},
+        "active_duration/src_duration": {"min": 0.45, "allow_missing": False},
+    }
+    nested_rows = [
+        ({"qwen_asr_check": {"cer": 0.02}, "active_duration": 3.0, "src_duration": 5.0}, (None, [])),
+        ({"qwen_asr_check": {"cer": 0.08}, "active_duration": 3.0, "src_duration": 5.0}, ("qwen_asr_check.cer", [])),
+        ({"qwen_asr_check": {"cer": 0.02}, "active_duration": 2.0, "src_duration": 5.0}, ("active_duration/src_duration", [])),
+        ({"qwen_asr_check": {}, "active_duration": 3.0, "src_duration": 5.0}, ("qwen_asr_check.cer", [])),
+        ({"qwen_asr_check": {"cer": 0.02}, "active_duration": 3.0, "src_duration": 0.0}, ("active_duration/src_duration", [])),
+    ]
+    got_nested = [keep_check(row, nested_keep) for row, _ in nested_rows]
+    check(
+        "keep: dot-nested dicts and numeric ratios",
+        got_nested == [want for _, want in nested_rows],
+        got=got_nested,
+    )
+
 
 def check_chunks(corpus: dict) -> None:
     path = corpus["bulk"]

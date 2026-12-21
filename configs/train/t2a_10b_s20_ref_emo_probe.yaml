@@ -1,0 +1,73 @@
+# 10B Stage-2 HIGH-DENSITY PROBE for Emotion Control + Zero-Shot Voice Cloning (5,000-step fast verification).
+#
+# Purpose: verify whether `t2a_ref` (negative-time clean ref latent) + 14-class emotion/style + 3N decoupled CFG
+# learns strong zero-shot voice cloning & cross-emotion controllability in 2k–5k steps before committing to a
+# 30k-step 59-source full run.
+#
+# Key differences vs full `t2a_10b_s20_ref_emo.yaml`:
+#   - 6 sources only: 70% CoT-TTS (`cot_zh_ref_emo` 35% + `cot_en_ref_emo` 35%) + 30% lightweight replay
+#     (`zhizhou` v2_clean 10%, `hifitts2` 10%, `music` 5%, `freesound` 5%).
+#   - `language_balance.enabled: false` (no minor-language dilution of ref-audio gradients).
+#   - Higher ref keep rate (`p_both: 0.60, p_text_only: 0.25, p_ref_only: 0.05, p_drop_both: 0.10`) ->
+#     ~30% of every training batch carries LIVE clean reference audio (~6-8x higher density than 59-source).
+#   - Fast 5k horizon: `lr: 3.0e-5`, `warmup_steps: 500`, `ema_decay: 0.999` (tau=1k), preview every 1,000 steps.
+#   - Reuses all 4 replay indexes directly from `outputs/data/index_s20_strict_qwen_v5/` (0 rebuild).
+#
+# Output: outputs/train/t2a_10b_s20_ref_emo_probe/<YYYYMMDD_HHMMSS>/{config.yaml, log.jsonl, tb/, checkpoints/, samples/}
+#
+# Executable commands:
+#   # 1. Prepare CoT-TTS emotion + high-active ref JSONLs (~1-2 min; skip if already generated)
+#   bash scripts/data/prepare_ref_emo.sh
+#   # 2. Index only cot_zh_ref_emo & cot_en_ref_emo (reuses 4 v5 replay indexes automatically)
+#   bash scripts/data/build_index.sh --config configs/train/t2a_10b_s20_ref_emo_probe.yaml data.build.workers=64
+#   # 3. Inspect 5k-step mixture shares & epoch counts
+#   bash scripts/data/inspect_data.sh --config configs/train/t2a_10b_s20_ref_emo_probe.yaml inspect.world_size=8 inspect.grad_accum=2 inspect.steps=5000
+#   # 4. 20-step dry-run smoke check (verify ref packing, val, preview export)
+#   bash scripts/train/train_t2a.sh configs/train/t2a_10b_s20_ref_emo_probe.yaml data.loader.subset=200 train.max_steps=20 train.val_every=10 train.preview_every=20 train.ckpt_every=20 train.run_name=t2a_10b_s20_ref_emo_probe_dry
+#   # 5. Launch 5,000-step high-density probe on Pod (8x GPU)
+#   bash scripts/train/train_t2a.sh configs/train/t2a_10b_s20_ref_emo_probe.yaml
+#   # 6. Evaluate cloning & cross-emotion decoupling on 13-clip preview set
+#   bash scripts/infer/infer_t2a.sh --gpu 0 --ckpt outputs/train/t2a_10b_s20_ref_emo_probe \
+#     --prompt-file configs/eval/preview_set_ref_emo.json --cfg 4.0 --cfg-ref 2.5 --out outputs/infer/probe_eval
+#   # 7. Sweep cfg_ref on cross-emotion clone
+#   bash scripts/infer/infer_t2a.sh --gpu 0 --ckpt outputs/train/t2a_10b_s20_ref_emo_probe \
+#     --text "[SPEECH]: <d>[Chinese][Mandarin][Angry] 够了，别再找借口了，现在立刻把真正的问题说清楚！</d>" \
+#     --ref-audio /mnt/data04/480634/public/0_DATA/1_AUDIO/zhizhou_soul/private_chat_06_03/denoised_test_files/ffe45c31-be0d-409e-bd70-98b96db8a74a.wav \
+#     --cfg 4.0 --cfg-ref 2.5 --seconds 8 --out /tmp/probe_clone_angry.wav
+_base_: [t2a_10b_s20_ref_emo.yaml, ../data/sources_t2a_ref_emo_probe.yaml]
+
+train:
+  run_name: t2a_10b_s20_ref_emo_probe
+  seed: 2031
+  lr: 3.0e-5
+  lr_schedule: cosine
+  min_lr_ratio: 0.1
+  warmup_steps: 500
+  max_steps: 5000
+  # Faster EMA (tau=1k steps) so step 1k/2k/3k/5k previews reflect freshly learned cloning immediately.
+  ema_decay: 0.999
+  val_every: 500
+  preview_every: 1000
+  ckpt_every: 1000
+  keep_ckpts: 2
+  keep_every: 2000
+
+data:
+  loader:
+    language_balance:
+      enabled: false
+    ref_audio:
+      enabled: true
+      min_seconds: 3
+      max_seconds: 6
+      # Boosted ref keep rate (65% live ref on CoT rows) for rapid cloning convergence while retaining
+      # all 4 dropout branches needed for 3N decoupled CFG.
+      p_both: 0.60
+      p_text_only: 0.25
+      p_ref_only: 0.05
+      p_drop_both: 0.10
+    emotion_caption:
+      enabled: true
+      p_plain: 0.05
+      p_coarse: 0.50
+      p_style: 0.45

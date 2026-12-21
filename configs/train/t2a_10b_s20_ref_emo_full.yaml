@@ -1,0 +1,35 @@
+# 10B Stage-2 FULL Emotion Control + Zero-Shot Voice Cloning (v5 cleaned data + v4 step_0005000 EMA;
+# CoT-TTS + HiFi-TTS-2 + Zhizhou Soul v2_clean all paired with same-speaker reference audio).
+#
+# Extends `t2a_10b_s20_ref_emo.yaml` by also pairing same-speaker reference audio on:
+#   - `zhizhou_ref` (~4.5M natural conversational Mandarin from v2_clean, weight 2.6M)
+#   - `hifitts2_ref` (~3.0M clean studio English, weight 1.8M)
+# This decouples voice cloning from theatrical CoT-TTS prosody so natural speech cloning stays crisp
+# and fast-paced while CoT-TTS handles 14-class emotion control + fine-grained [Style: ...] + cross-emotion.
+#
+# Reuses ALL 55 other v5 indexes in `outputs/data/index_s20_strict_qwen_v5/` with ZERO rebuild.
+#
+# Output: outputs/train/t2a_10b_s20_ref_emo_full/<YYYYMMDD_HHMMSS>/{config.yaml, log.jsonl, tb/, checkpoints/, samples/}
+#
+# Executable commands:
+#   # 1. Prepare CoT-TTS + HiFi-TTS-2 + Zhizhou v2_clean ref-paired JSONLs
+#   bash scripts/data/prepare_ref_emo.sh --with-hifitts2 --with-zhizhou
+#   # 2. Index only the 4 ref-paired sources (reuses all 55 other v5 indexes)
+#   bash scripts/data/build_index.sh --config configs/train/t2a_10b_s20_ref_emo_full.yaml data.build.workers=64
+#   # 3. Inspect effective mixture, epochs, and token budget over the 30k horizon
+#   bash scripts/data/inspect_data.sh --config configs/train/t2a_10b_s20_ref_emo_full.yaml inspect.world_size=8 inspect.grad_accum=2 inspect.steps=30000
+#   # 4. 20-step smoke test on pod
+#   bash scripts/train/train_t2a.sh configs/train/t2a_10b_s20_ref_emo_full.yaml data.loader.subset=200 train.max_steps=20 train.val_every=10 train.preview_every=20 train.ckpt_every=20 train.run_name=t2a_10b_s20_ref_emo_full_dry
+#   # 5. Full 10B Stage-2 training (8x GPU)
+#   bash scripts/train/train_t2a.sh configs/train/t2a_10b_s20_ref_emo_full.yaml
+#   # 6. Single-GPU inference with zero-shot voice cloning + decoupled CFG
+#   bash scripts/infer/infer_t2a.sh --gpu 0 --ckpt outputs/train/t2a_10b_s20_ref_emo_full \
+#     --text "[SPEECH]: <d>[Chinese][Mandarin][Angry] 你们到底有没有把这件事放在心上！</d>" \
+#     --ref-audio /path/to/ref_3to6s.wav --cfg 4.0 --cfg-ref 2.5 --seconds 8 --out /tmp/clone_angry.wav
+#   # 7. Batch preview inference on ref+emo preview set
+#   bash scripts/infer/infer_t2a.sh --gpu 0 --ckpt outputs/train/t2a_10b_s20_ref_emo_full \
+#     --prompt-file configs/eval/preview_set_ref_emo.json --cfg 4.0 --cfg-ref 2.5 --out /tmp/preview_ref_emo_full
+_base_: [t2a_10b_s20_ref_emo.yaml, ../data/sources_t2a_ref_emo_full.yaml]
+
+train:
+  run_name: t2a_10b_s20_ref_emo_full

@@ -25,8 +25,8 @@
 #   bash scripts/infer/infer_t2a.sh --gpu 0 --ckpt outputs/train/t2a_10b \
 #     --text "Soft guitar." --out outputs/infer/guitar.wav
 #
-# Flags: --gpu --ckpt --text (repeatable) --prompt-file --seconds --steps --cfg/--cfg-scale
-#        --seed --sampler --weights ema|model --shift --name --out
+# Flags: --gpu --ckpt --text (repeatable) --prompt-file --ref-audio (repeatable) --seconds --steps
+#        --cfg/--cfg-scale --cfg-ref --seed --sampler --weights ema|model --shift --name --out
 # Legacy:
 #   CUDA_VISIBLE_DEVICES=0 bash scripts/infer/infer_t2a.sh outputs/train/t2a_10b \
 #     'infer.prompts=["Rain on a tin roof."]' infer.seconds=10 infer.checkpoint=100000

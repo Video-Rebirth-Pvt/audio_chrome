@@ -20,8 +20,12 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 source scripts/env.sh
 
-ASR_PYTHON="${ASR_PYTHON:-/data/jsfeng/miniconda3/envs/qwen3-asr/bin/python}"
-ASR_MODEL="${ASR_MODEL:-/mnt/data04/480634/728342682@qq.com/1_CODE/ASR/QWEN3ASR/Qwen3-ASR/Qwen3-ASR-1.7B}"
+ASR_PYTHON="${ASR_PYTHON:-$(resolve_env_python qwen3-asr || true)}"
+if [[ -z "${ASR_PYTHON}" || ! -x "${ASR_PYTHON}" ]]; then
+  echo "ERROR: could not locate qwen3-asr python (set ASR_PYTHON=/path/to/python or CHROME_CONDA_ROOT=/path/to/miniconda3)" >&2
+  exit 1
+fi
+ASR_MODEL="$(resolve_user_path "${ASR_MODEL:-${USER_ROOT}/1_CODE/ASR/QWEN3ASR/Qwen3-ASR/Qwen3-ASR-1.7B}")"
 
 RUN="${1:?usage: asr_preview.sh <run_dir|family_dir> [--steps N ...] [--force] [--watch] [--batch N]}"
 shift

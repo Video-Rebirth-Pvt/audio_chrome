@@ -1,0 +1,107 @@
+# 10B Stage-2 v7 MULTILINGUAL ALL-MODAL Ref T2A (ZH/EN/KO/AR/JA/YUE Speech Ref + Music Ref + SFX Ref).
+#
+# Warm-started from v6 EMA checkpoint (`t2a_10b_s20_v6_ref_allmodal/20261207_125233/checkpoints/step_0011000`;
+# override `train.init_from=.../step_0005000` to start from 5k's more fluid prosody base if preferred).
+#
+# Key upgrades over v6 (`t2a_10b_s20_v6_ref_allmodal.yaml`):
+#   1. Adds 5 zero-overlap purified Flash20 YouTube Ref sources (828k pairs / 1,398h / 53k speakers):
+#      `flash20_zh_ref` (7.0%, 4.71 char/s natural rhythm + finance/news vocabulary),
+#      `flash20_ko_ref` (6.5%, DNSMOS>=2.85), `flash20_ar_ref` (5.5%, DNSMOS>=2.80),
+#      `flash20_ja_ref` (3.5%), and `flash20_yue_ref` (0.3%, strict asr_dist<=0.20, <8 epochs).
+#   2. Gently reduces mid-sentence pauses & sluggish lead silence via Tail-Biased Silence Pad:
+#      `placement: {after: 0.85, before: 0.05, both: 0.10}`, `onset_seconds: [0.05, 0.30]`, `pad_prob: 0.15`,
+#      `max_extra_seconds: 3`, `max_ratio: 1.6`. Natural breathing onset while steering spare budget mostly to tail.
+#   3. Restores natural coarticulation & fluid prosody (reducing v6 11k staccato feel):
+#      with 90.5% Ref-paired source weight, shifts 4-way dropout from `0.72/0.08/0.10/0.10` to `0.62/0.18/0.10/0.10`
+#      (keeps overall ref exposure at 65.2% while >2x boosting text-only prosody fluidity on Ref speakers)
+#      and sets default `cfg_ref: 3.0` (softer than 3.5 to preserve natural speech flow).
+#   4. Reuses all 19 existing indexes in `outputs/data/index_s20_strict_qwen_v5/` (ZERO rebuild); only indexes
+#      the 5 new `flash20_*_ref` sources (~30s on CPU).
+#
+# Output: outputs/train/t2a_10b_s20_v7_ref_multilang/<YYYYMMDD_HHMMSS>/{config.yaml, log.jsonl, tb/, checkpoints/, samples/}
+#
+# Executable commands:
+#   # 1. Build indexes ONLY for the 5 new flash20_*_ref sources (reuses all 19 existing v5/v6 indexes)
+#   bash scripts/data/build_index.sh --config configs/train/t2a_10b_s20_v7_ref_multilang.yaml data.build.workers=64
+#   # 2. Verify mixture, effective ref exposure, and epoch counts over the 15k horizon
+#   bash scripts/data/inspect_data.sh --config configs/train/t2a_10b_s20_v7_ref_multilang.yaml inspect.world_size=8 inspect.grad_accum=2 inspect.steps=15000
+#   # 3. 20-step smoke test on pod
+#   bash scripts/train/train_t2a.sh configs/train/t2a_10b_s20_v7_ref_multilang.yaml data.loader.subset=200 train.max_steps=20 train.val_every=10 train.preview_every=20 train.ckpt_every=20 train.run_name=t2a_10b_s20_v7_ref_multilang_dry
+#   # 4. Full 10B Stage-2 v7 training warm-started from v6 step_0011000 EMA (8x GPU)
+#   bash scripts/train/train_t2a.sh configs/train/t2a_10b_s20_v7_ref_multilang.yaml
+#   # 5. Live TensorBoard
+#   bash scripts/train/tensorboard.sh outputs/train/t2a_10b_s20_v7_ref_multilang
+_base_: [t2a_10b_s20_ref_emo.yaml, ../data/sources_t2a_v7_ref_multilang.yaml]
+
+train:
+  run_name: t2a_10b_s20_v7_ref_multilang
+  init_from: ${paths.output_root}/train/t2a_10b_s20_v6_ref_allmodal/20261207_125233/checkpoints/step_0011000
+  init_weights: ema
+  seed: 2077
+  grad_accum: 2
+  # Conservative LR for late-stage warm-start (mod/final_scale_t0 ~190-210): absorbs 5 Flash20 Ref languages
+  # and left-aligned trailing-only silence pad smoothly without destabilizing AdaLN norms.
+  lr: 1.2e-5
+  lr_schedule: cosine
+  min_lr_ratio: 0.1
+  warmup_steps: 500
+  max_steps: 15000
+  ema_decay: 0.9995
+  ckpt_every: 1000
+  keep_ckpts: 1
+  keep_every: 5000
+
+data:
+  index_root: ${paths.output_root}/data/index_s20_strict_qwen_v5
+  loader:
+    silence_pad:
+      enabled: true
+      # Gentle tail-biased silence padding (15% explicit + spare-row fill): natural onset (50-300ms) while
+      # steering most extra duration cleanly to the tail without over-constraining breathing rhythm.
+      pad_prob: 0.15
+      min_extra_seconds: 1
+      max_extra_seconds: 3
+      max_ratio: 1.6
+      max_fill: 1.0
+      placement:
+        after: 0.85
+        before: 0.05
+        both: 0.10
+      onset_seconds: [0.05, 0.30]
+      fade_ms: 20.0
+    # Disabled: explicit weights in `sources_t2a_v7_ref_multilang.yaml` sum to 10,000,000.
+    language_balance:
+      enabled: false
+    ref_audio:
+      enabled: true
+      min_seconds: 3
+      max_seconds: 6
+      # 90.5% Ref-source weight * (0.62 + 0.10) = 65.2% effective ref exposure, while doubling p_text_only (8% -> 18%)
+      # to preserve natural coarticulation and eliminate staccato pausing under strong ref guidance.
+      p_both: 0.62
+      p_text_only: 0.18
+      p_ref_only: 0.10
+      p_drop_both: 0.10
+      attr_tag_drop_p: 0.50
+      non_speech_short_caption_p: 0.50
+    emotion_caption:
+      enabled: true
+      p_plain: 0.05
+      p_coarse: 0.50
+      p_style: 0.45
+
+preview:
+  set: configs/eval/preview_set_v7_ref_multilang.json
+  # Generate paired same-seed no-ref baseline (<name>__noref.wav) alongside every ref-conditioned preview clip.
+  ab_no_ref: true
+  # With-ref uses softer cfg_scale=2.0 + cfg_ref=3.0; pure-text / no-ref clips auto-boost to cfg_scale_no_ref=3.5.
+  cfg_scale: 2.0
+  cfg_ref: 3.0
+  cfg_scale_no_ref: 3.5
+  cfg_mode: ref_over_text
+
+infer:
+  cfg_scale: 2.0
+  cfg_ref: 3.0
+  cfg_scale_no_ref: 3.5
+  cfg_mode: ref_over_text

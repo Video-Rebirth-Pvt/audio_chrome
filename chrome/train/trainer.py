@@ -430,6 +430,21 @@ class Trainer:
             self.parallel.reshard(self.model)
         self.model.train()
         barrier(self.env)
+        if self.env.is_main:
+            try:
+                from chrome.eval.preview_html import build_preview_html
+
+                preview_set = self.cfg["preview"].get("set")
+                build_preview_html(
+                    self.run_dir,
+                    [out.name],
+                    out / f"review_{out.name}_standalone.html",
+                    preview_json=Path(preview_set) if preview_set else None,
+                    embed_mp3=True,
+                    title=f"Training Preview · {out.name}",
+                )
+            except Exception as exc:
+                self.log(f"[preview] WARN: standalone HTML skipped ({type(exc).__name__}: {exc})")
         if self._tb is not None:
             self._tb.log_previews(self.step, out)
         self.log(f"[preview] {len(items)} clips in {time.perf_counter() - started:.0f}s → {out}")

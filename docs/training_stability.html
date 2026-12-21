@@ -203,7 +203,7 @@
       <span class="badge"><strong>Chrome-10B</strong></span>
       <span class="badge">S2 消融基线 · <strong>t2a_1b</strong></span>
       <span class="badge">run <strong>20261102_155825</strong> · 100k 步 · 8×GPU FSDP</span>
-      <span class="badge">复盘日期 2026-11-05</span>
+      <span class="badge">复盘日期 2026-11-05 · 更新 2026-11-27</span>
     </div>
     <h1>训练稳定性：T2A 1B 后期发散复盘与监控手册</h1>
     <p class="subtitle">
@@ -218,7 +218,7 @@
       <div class="meta-item"><div class="k">病灶</div><div class="v">σ→1 时 AdaLN 调制涨到 ~400</div></div>
       <div class="meta-item"><div class="k">主因</div><div class="v">恒定 lr 2e-4 ＋ 低分辨率时间嵌入</div></div>
       <div class="meta-item"><div class="k">最早可报警</div><div class="v">66k（2× 最低值）/ 77k（3×）</div></div>
-      <div class="meta-item"><div class="k">10B 状态</div><div class="v">稳定，但同一指标在续训中缓慢上涨</div></div>
+      <div class="meta-item"><div class="k">10B 状态</div><div class="v">strict 13k 步进入关注区（shift 50 / 16× / gn 2.1×）</div></div>
     </div>
   </header>
 
@@ -473,18 +473,57 @@
         <tr><td><code>t2a_10b_s20</code> step_0018000</td><td class="num">118k</td><td class="num">16.3</td><td class="num">12.2</td><td class="num">14.8</td><td class="num">10.2×</td><td class="num">0.073</td></tr>
         <tr><td><code>t2a_10b_s20_ws</code> step_0028000</td><td class="num">146k</td><td class="num">18.6</td><td class="num">12.8</td><td class="num">13.4</td><td class="num">13.0×</td><td class="num">0.065</td></tr>
         <tr><td><code>t2a_10b_s20_ws_cv/20261028_213746</code> step_0038000</td><td class="num">224k</td><td class="num warm">31.5</td><td class="num warm">26.4</td><td class="num warm">38.0</td><td class="num warm">13.1×</td><td class="num">0.067</td></tr>
+        <tr><td><code>t2a_10b_s20_ws_cv_cot_strict/20261125_051406</code> step_0013000<sup>*</sup></td><td class="num">237k</td><td class="num warm">50.3</td><td class="num warm">41.3</td><td class="num dim">—（在线探针）</td><td class="num warm">15.9× (EMA)</td><td class="num warm">0.125 (末步 0.157)</td></tr>
       </tbody>
     </table>
     <p class="dim">
-      累计步数按各 run 的 <code>init_from</code> 链计算：10b 100k → s20 18k → ws 28k → cv/20261023 30k → cv/20261027 10k → cv/20261028 38k。
-      每一段都是 init_from（只继承权重，不继承优化器状态），每段开头都重新 warmup 到 1e-4。
+      累计步数按各 run 的 <code>init_from</code> 链计算：10b 100k → s20 18k → ws 28k → cv/20261023 30k → cv/20261027 10k → cv/20261028 38k → cot_strict/20261125 13k（<code>init_weights=ema</code>，<code>lr=5e-5</code> 余弦 50k 步，13k 时仍在 <code>4.44e-5</code>）。
+      前 6 段都是恒定 lr 1e-4、每段重新 warmup；最新一段虽切到余弦，但总步数设为 50k，前 13k 的有效 lr 仍接近峰值。
+      <sup>*</sup>step_0013000 数值取自 <code>log.jsonl</code> 在线探针（<code>mod/*</code> 与 <code>stability.log_trend</code>）；如需逐 block 峰值，可在 Pod 内跑 <code>diagnose_t2a.sh --checkpoint 13000</code>。
     </p>
-    <div class="callout warn">
-      <div class="title">判断</div>
+
+    <h3>6.1 Final-Layer AdaLN Modulation Probe 的分析逻辑与 10B 实证（2026-11-27 更新）</h3>
+    <div class="callout">
+      <div class="title">怎么读懂 Final-Layer AdaLN Modulation Probe（<code>mod/final_*</code>）</div>
       <p>
-        10B 离 1B 的失控状态还很远（409 / 161×），梯度范数也没有回升。但它和 1B 是同一个方向、同一个位置（σ → 1），续训一直使用恒定 lr，
-        而且 <code>keep_ckpts: 1</code> 同样没有回滚点。建议：每个阶段结束后跑一次 <code>diagnose_t2a.sh</code>；下一阶段配置
-        <code>keep_every</code>（10B 每份约 173 GB，按磁盘预算设为 20k 或更大）；在发布前安排一次学习率冷却。
+        在 <code>chrome/dit/layers.py: FinalLayer</code> 中，隐状态经 <code>RMSNorm(x)</code> 后、进入最终输出头 <code>audio_out</code> 前，会按时间步 t = 1 − σ 做一次仿射调制：
+        <code>h = RMSNorm(x) ⊙ (1 + scale(t)) + shift(t)</code>。
+        探针（<code>chrome/eval/stability.py: final_modulation / online_probe</code>）直接从权重计算两个时间点的通道最大绝对值：
+      </p>
+      <ul>
+        <li><strong>t = 0（σ → 1，纯噪声端）</strong>：<code>mod/final_shift_t0</code>（max|shift|）与 <code>mod/final_scale_t0</code>（max|1+scale|）——<strong>病灶区“血压”</strong>。由于 <code>flow.shift=3</code> 把采样压向 σ→1 且该区残余误差最大，高学习率下模型会不断通过放大 t=0 处的调制来补偿权重衰减约束的输出头。</li>
+        <li><strong>t = 0.5（σ = 0.5，中噪声）</strong>：<code>mod/final_shift_t0.5</code> 与 <code>mod/final_scale_t0.5</code>——<strong>健康对照组“体温”</strong>。正常训练全程几乎水平（10B 中 <code>scale_t0.5 ≈ 6.7–7.0</code>，<code>shift_t0.5 ≈ 3.0</code>）。</li>
+        <li><strong>联动判据</strong>：一旦 t=0 调制开始单调抬升，送进 <code>audio_out</code> 的激活 |h| 被同步放大，反向传播 <code>∂L/∂W = err · hᵀ</code> 会把近 100% 的全局梯度压到 <code>final_layer</code>，表现为<strong>「<code>mod/final_shift_t0</code> 抬头 → <code>gn/final_layer</code> 紧跟抬升 → <code>val/loss_sigma/0.80-1.00</code> 率先反弹」</strong>的三段式早期信号。</li>
+      </ul>
+    </div>
+
+    <div class="fig">
+      <img src="assets/t2a_10b_strict_13k_stability.png" alt="10B strict run 1k 到 13k 在线稳定性与分 sigma 验证曲线" />
+      <p class="fig-title">
+        图 3 · 10B <code>t2a_10b_s20_ws_cv_cot_strict</code>（1k → 13.02k）首次完整在线探针曲线。
+        ① 左上：<code>val/loss</code> 在 11k 触底（0.25241）后于 12k/13k 连续微升（0.25249 → 0.25253），拆分 σ 桶可见<strong>中低噪声 σ &lt; 0.60 仍在创新低</strong>，但<strong>高噪声 σ &gt; 0.80 已连续两次抬头</strong>；
+        ② 右上：<code>grad_norm</code> 与 <code>gn/final_layer</code> 几乎完全重合，10k 起同步爬升，13.02k 平滑值达 0.125（2.1× 最低值，单步 0.157 / <code>final_layer</code> 0.188）；
+        ③ 左下与右下：<code>mod/final_shift_t0</code> 由 7k–9k 的 ~40 爬升至 13k 峰值 <strong>50.3</strong>，而 <code>t=0.5</code> 全程水平，<code>t=0 / t=0.5</code> 比值 EMA 升至 <strong>15.9×</strong>（跨过 §09 的 15× 关注线）。
+      </p>
+    </div>
+
+    <table>
+      <thead><tr><th>§09 告警手册指标</th><th>13k 实测（strict run）</th><th>对应状态</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td><code>grad_norm</code> / warmup 后最低值</td><td class="num warm">2.1×（0.125 / 0.059）</td><td><span class="tag w">关注</span></td><td>单步已到 0.157，接近 3× 报警线（0.177）</td></tr>
+        <tr><td><code>mod/final_shift_t0 ÷ _t0.5</code></td><td class="num warm">15.9×（EMA）</td><td><span class="tag w">关注</span></td><td>跨过 15× 关注线，距 50× 处理线和 1B 161× 仍有缓冲</td></tr>
+        <tr><td><code>mod/final_shift_t0</code> 绝对值</td><td class="num warm">48–50.3</td><td><span class="tag w">关注</span></td><td>10k（~39）→ 13k（50.3）呈单调加速上升</td></tr>
+        <tr><td><code>gn/final_layer ÷ grad_norm</code></td><td class="num hot">≈ 0.99（且在涨）</td><td><span class="tag o">临近处理</span></td><td>几乎全部梯度集中在最后一层，与 1B 同源</td></tr>
+        <tr><td><code>val/loss_sigma/0.95-1.00</code></td><td class="num warm">0.20621 → 0.20653 → 0.20670</td><td><span class="tag w">连续 2 次上升</span></td><td>同时 σ &lt; 0.60 仍在下降，若 14k 再升即满 3 次</td></tr>
+      </tbody>
+    </table>
+
+    <div class="callout warn">
+      <div class="title">10B 当前判断与操作建议（2026-11-27）</div>
+      <p>
+        10B 目前<strong>尚未发散</strong>（远未达到 1B 的 409 / 161×），但 <code>strict</code> run 已经首次在 10B 上完整复现了「<code>mod/final_shift_t0</code> 上涨 + <code>gn/final_layer</code> 同步抬升 + <code>val/loss_sigma/0.80-1.00</code> 率先反弹」的早期前兆。
+        主因是 <code>max_steps=50000</code> 导致 13k 步时学习率仍停留在 <code>4.44e-5</code> 高位，而模型主体在 7k–11k 已进入语音细节精修期。
+        建议：① 优先评测 <code>step_0013000</code> 下游 TTS WER；② 若还要继续冲步数，<strong>不要在 4.4e-5 高 lr 下继续硬拉</strong>，改从当前 EMA 切入短周期低 lr 余弦冷却（例如 <code>lr=2e-5 → 2e-6</code>，<code>max_steps=5000–10000</code>），并开启 <code>keep_every</code> 保留回滚点。
       </p>
     </div>
   </section>
@@ -640,8 +679,8 @@ python tests/test_stability.py</code></pre>
   <section class="section" id="limits">
     <h2><span class="num">11</span>局限与待办</h2>
     <ul>
-      <li><strong>因果先后没有直接证据</strong>：旧 run 只剩 step_100000，无法回放调制是从哪一步开始膨胀的，也无法区分「调制膨胀导致梯度爆炸」和「两者同为恒定 lr 的结果」。新 run 的 <code>mod/*</code> 曲线和里程碑 checkpoint 会补上这一环。</li>
-      <li><strong>没有旧 run 的分 σ loss</strong>：σ &gt; 0.8 的 loss 是否先于整体 loss 恶化，要等新 run 的 <code>loss_sigma/*</code> 验证。</li>
+      <li><strong>因果先后没有直接证据</strong>：旧 run 只剩 step_100000，无法回放调制是从哪一步开始膨胀的，也无法区分「调制膨胀导致梯度爆炸」和「两者同为恒定 lr 的结果」。<em>[2026-11-27 实证进展]</em> 10B <code>strict</code>（1k→13k）已首次拿到完整在线 <code>mod/*</code> 曲线，证实 10k 之后 <code>mod/final_shift_t0</code> 与 <code>gn/final_layer</code> 严格同步抬升（图 3）。</li>
+      <li><strong>没有旧 run 的分 σ loss</strong>：σ &gt; 0.8 的 loss 是否先于整体 loss 恶化，要等新 run 的 <code>loss_sigma/*</code> 验证。<em>[2026-11-27 实证已确认]</em> 10B <code>strict</code> 11k→13k 显示 <code>val/loss_sigma/0.80-1.00</code> 连续两次上升，而同期 σ &lt; 0.60 仍在下降，证实高噪声端确实率先恶化。</li>
       <li><strong>时间嵌入的两个开关只做了数值自检</strong>（<code>tests/test_stability.py</code>），还没有完整训练过；效果以 §10 的消融为准。</li>
       <li><strong>告警阈值是经验值</strong>，只基于两组数据，需要随新实验校准。</li>
       <li><strong>10B 是否需要冷却</strong>：建议在下一次续训前，根据 <code>diagnose_t2a.sh</code> 的趋势决定。</li>
@@ -654,7 +693,7 @@ python tests/test_stability.py</code></pre>
 
   <footer>
     Chrome-10B 训练稳定性复盘 · 依据 <code>outputs/train/t2a_1b/20261102_155825/</code>（log.jsonl、step_0100000 的 model / ema / optimizer）、
-    <code>outputs/train/t2a_10b*/</code> 各阶段 checkpoint，以及 <code>chrome/eval/stability.py</code> 的计算结果。
+    <code>outputs/train/t2a_10b*/</code> 各阶段 checkpoint（含 2026-11-27 补充的 <code>t2a_10b_s20_ws_cv_cot_strict/20261125_051406</code> 1k–13k 在线探针），以及 <code>chrome/eval/stability.py</code> 的计算结果。
     架构与训练框架见 <a href="./chrome_pipeline.html">chrome_pipeline.html</a>，H3 约定见 <a href="./minimax_h3_analysis.html">minimax_h3_analysis.html</a>。
   </footer>
 

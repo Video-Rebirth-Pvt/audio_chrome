@@ -139,6 +139,22 @@ data:
       alpha: 0.8
       # Most epochs a raised language may reach over the planned run; null = no cap.
       max_epochs: 10
+    # Optional clean reference audio for zero-shot voice cloning (requires layout.kind=t2a_ref).
+    # false = existing T2A behavior unchanged.
+    ref_audio:
+      enabled: false
+      min_seconds: 3
+      max_seconds: 6
+      p_both: 0.50
+      p_text_only: 0.35
+      p_ref_only: 0.05
+      p_drop_both: 0.10
+    # Optional multi-granularity emotion caption sampling (plain / [Emotion] / [Emotion][Style: ...]).
+    emotion_caption:
+      enabled: false
+      p_plain: 0.35
+      p_coarse: 0.35
+      p_style: 0.30
   val:
     # Holdout clips per source, smallest path hash first (stable). 0 holdout → source skipped.
     per_source: 256

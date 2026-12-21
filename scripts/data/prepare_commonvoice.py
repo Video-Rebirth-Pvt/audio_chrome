@@ -20,12 +20,18 @@ import json
 import os
 import re
 import shutil
+import sys
 from collections import Counter
 from pathlib import Path
 
 import orjson
 
-DATA = Path("/mnt/data04/480634/public/0_DATA/1_AUDIO/ASR")
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+
+from chrome.paths import public_path, resolve_path  # noqa: E402
+
+DATA = public_path("0_DATA/1_AUDIO/ASR")
 PATTERN = "commonvoice_*_26.0.resp.jsonl"
 
 # accents segment prefix -> dialect tag; first match wins, segments that match nothing are ignored.
@@ -108,6 +114,8 @@ def main() -> int:
     parser.add_argument("--src", type=Path, default=DATA / "jsonl")
     parser.add_argument("--out", type=Path, default=DATA / "jsonl_chrome")
     args = parser.parse_args()
+    args.src = resolve_path(args.src)
+    args.out = resolve_path(args.out)
     if args.src.resolve() == args.out.resolve():
         raise SystemExit("--out must differ from --src")
     files = sorted(args.src.glob(PATTERN))

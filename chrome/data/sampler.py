@@ -123,23 +123,39 @@ class MixtureBatchSampler(Sampler):
 
     def next_batch(self) -> list[tuple[int, ...]]:
         batch: list[tuple[int, int, int]] = []
+        preassigned: list[int] = []
         tokens = 0
+        use_explicit = self.silence_pad is not None and self.silence_pad.pad_prob > 0.0
         while True:
             item, self._carry = (self._carry or self._draw()), None
-            cost = int(self.streams[item[0]].cost[item[1]])
-            if batch and (tokens + cost > self.max_tokens or len(batch) >= self.max_samples):
+            source, row, s_seed = item
+            cost = int(self.streams[source].cost[row])
+            extra = 0
+            if use_explicit and source in self.silence_pad.eligible:
+                max_budget_sec = max(0, (self.max_tokens - cost) // self.silence_pad.rows_per_second)
+                extra = self.silence_pad.sample_extra(
+                    source, int(self.streams[source].seconds[row]), s_seed, max_budget_seconds=max_budget_sec
+                )
+            item_cost = cost + extra * (self.silence_pad.rows_per_second if extra else 0)
+            if batch and (tokens + item_cost > self.max_tokens or len(batch) >= self.max_samples):
                 self._carry = item
                 break
             batch.append(item)
-            tokens += cost
+            preassigned.append(extra)
+            tokens += item_cost
         self._batch_id += 1
         self._snapshots[self._batch_id] = self._snapshot()
         while len(self._snapshots) > self.history:
             self._snapshots.popitem(last=False)
         if self.silence_pad is None:
             return [(self._batch_id, source, row, seed) for source, row, seed in batch]
-        extras = self.silence_pad.extras(batch, [s.seconds for s in self.streams], self.max_tokens - tokens,
-                                         sample_seed(self.seed, self.rank, self._batch_id, PAD_TAG))
+        extras = self.silence_pad.extras(
+            batch,
+            [s.seconds for s in self.streams],
+            self.max_tokens - tokens,
+            sample_seed(self.seed, self.rank, self._batch_id, PAD_TAG),
+            preassigned=preassigned if use_explicit else None,
+        )
         return [(self._batch_id, source, row, seed, extra) for (source, row, seed), extra in zip(batch, extras)]
 
     def __iter__(self) -> Iterator[list[tuple[int, int, int, int]]]:

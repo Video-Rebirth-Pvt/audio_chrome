@@ -1,0 +1,307 @@
+[
+  {
+    "domain": "music",
+    "group": "antiforget_audio",
+    "slot": 0,
+    "label": "solo piano",
+    "caption": "[MUSIC]: <d>A virtuosic piano cascades in a dramatic atmosphere, weaving a complex musical tapestry. This solo piano piece, characteristic of late Romantic or early 20th-century classical music, features no vocals. The instrument performs rapid arpeggios and intricate melodic runs across its full range, demonstrating a high level of technical skill. The music conveys a theme of intense, restless energy, shifting between powerful, fortissimo chords and delicate, pianissimo passages.</d>",
+    "duration": 10.0
+  },
+  {
+    "domain": "freesound",
+    "group": "antiforget_audio",
+    "slot": 0,
+    "label": "footsteps",
+    "caption": "This audio features footsteps crunch on a gravelly surface in a quiet outdoor environment. The detailed audio description is a quiet, open outdoor space. The primary sound is the rhythmic crunching and grinding of footsteps on a loose surface, likely gravel, dry leaves, or crusty snow.",
+    "duration": 10.0
+  },
+  {
+    "domain": "v5_lang",
+    "group": "v5_antiforget_lang",
+    "slot": 0,
+    "label": "noref ja news",
+    "caption": "[SPEECH]: <d>[Japanese][Female][Adult] 本日の午後から関東地方では強い風が吹く見込みですので、外出の際は十分ご注意ください。</d>",
+    "duration": 8.0
+  },
+  {
+    "domain": "v5_lang",
+    "group": "v5_antiforget_lang",
+    "slot": 1,
+    "label": "noref ar broadcast",
+    "caption": "[SPEECH]: <d>[Arabic][Male][Adult] أعلنت اللجنة المنظمة اليوم عن افتتاح المعرض الدولي للتكنولوجيا بمشاركة واسعة من الخبراء والباحثين.</d>",
+    "duration": 9.0
+  },
+  {
+    "domain": "v5_lang",
+    "group": "v5_antiforget_lang",
+    "slot": 2,
+    "label": "noref ko news",
+    "caption": "[SPEECH]: <d>[Korean][Female][Adult] 오늘 오후부터 전국 대부분 지역에 맑은 날씨가 이어지겠으며 기온도 평년 수준을 회복하겠습니다.</d>",
+    "duration": 8.0
+  },
+  {
+    "domain": "emo_zh",
+    "group": "emo_text",
+    "slot": 0,
+    "label": "zh happy coarse",
+    "target_emotion": "Happy",
+    "caption": "[SPEECH]: <d>[Chinese][Mandarin][Happy] 哇，我们这次的实验居然一次就成功了，效果比预想的还要好太多！</d>",
+    "duration": 8.0
+  },
+  {
+    "domain": "emo_zh",
+    "group": "emo_text",
+    "slot": 1,
+    "label": "zh angry style",
+    "target_emotion": "Angry",
+    "caption": "[SPEECH]: <d>[Chinese][Mandarin][Angry][Style: 严厉质问] 我已经重复过三遍了，为什么还是没有人把这件事落实到位？</d>",
+    "duration": 8.0
+  },
+  {
+    "domain": "emo_zh",
+    "group": "emo_text",
+    "slot": 2,
+    "label": "zh sad style",
+    "target_emotion": "Sad",
+    "caption": "[SPEECH]: <d>[Chinese][Mandarin][Sad][Style: 伤感惋惜] 原来大家都已经各自走远了，只剩下我还停在原地。</d>",
+    "duration": 8.0
+  },
+  {
+    "domain": "emo_en",
+    "group": "emo_text",
+    "slot": 0,
+    "label": "en excited style",
+    "target_emotion": "Excited",
+    "caption": "[SPEECH]: <d>[English][Excited][Style: excited and cheerful] I cannot believe we actually pulled this off on the very first try, this is incredible!</d>",
+    "duration": 8.0
+  },
+  {
+    "domain": "emo_en",
+    "group": "emo_text",
+    "slot": 1,
+    "label": "en whisper fearful",
+    "target_emotion": "Fearful",
+    "caption": "[SPEECH]: <d>[English][Fearful][Style: tense and fearful] Wait, did you just hear footsteps outside the door? Do not make a single sound.</d>",
+    "duration": 8.0
+  },
+  {
+    "domain": "clone_zh",
+    "group": "clone_same",
+    "slot": 0,
+    "label": "zh clone male neutral",
+    "target_emotion": "Neutral",
+    "caption": "[SPEECH]: <d>[Chinese][Mandarin][Neutral] 下午三点我们在三楼会议室开个短会，把本周的进度和下周计划核对一下。</d>",
+    "ref_audio": "/mnt/data04/480634/public/0_DATA/1_AUDIO/zhizhou_soul/private_chat_06_03/denoised_test_files/ffe45c31-be0d-409e-bd70-98b96db8a74a.wav",
+    "prompt_text": "啊，喜欢喝绿茶，没问题。我家里面冰箱还有，今年明前龙井，到时候给你带一个，一小罐，泡一跑喝，一喝。",
+    "duration": 8.0
+  },
+  {
+    "domain": "clone_zh",
+    "group": "clone_same",
+    "slot": 1,
+    "label": "zh clone female neutral",
+    "target_emotion": "Neutral",
+    "caption": "[SPEECH]: <d>[Chinese][Mandarin][Neutral] 这家店的手冲咖啡味道很干净，如果你有空的话周末可以一起过来坐坐。</d>",
+    "ref_audio": "/mnt/data04/480634/public/0_DATA/1_AUDIO/zhizhou_soul/private_chat_06_03/denoised_test_files/d7cfce75-a3ee-4690-a525-e84f5783cbd4.wav",
+    "prompt_text": "其实生存类游戏你要玩明白也是挺难的 你像那缺氧 哎呦 你得自己学好多知识呢",
+    "duration": 8.0
+  },
+  {
+    "domain": "clone_en",
+    "group": "clone_same",
+    "slot": 0,
+    "label": "en clone male neutral",
+    "target_emotion": "Neutral",
+    "caption": "[SPEECH]: <d>[English][Neutral] Good evening everyone, welcome back to the studio. Tonight we have a very special story to share with you.</d>",
+    "ref_audio": "/mnt/data04/480634/public/0_DATA/1_AUDIO/SPEECH/hifitts-2/audio_44khz/16/1525/16_1525_fame_fortune_0910_librivox-fameandfortune_01_alger_46.flac",
+    "prompt_text": "Yes,\" said Dick, \"and I might have saved more if I'd begun sooner.\" \"How long has it taken you to save it up?\" \"About nine months.",
+    "duration": 8.0
+  },
+  {
+    "domain": "clone_en",
+    "group": "clone_same",
+    "slot": 1,
+    "label": "en clone spk2 neutral",
+    "target_emotion": "Neutral",
+    "caption": "[SPEECH]: <d>[English][Neutral] The library opens at nine every morning and offers quiet reading rooms on the second floor.</d>",
+    "ref_audio": "/mnt/data04/480634/public/0_DATA/1_AUDIO/SPEECH/hifitts-2/audio_44khz/19/6395/19_6395_history_england_1209_librivox-ecclesiasticalhistoryofengland_02_bede_26.flac",
+    "prompt_text": "Benedict had enriched it with many treasures which he brought with him from his travels.",
+    "duration": 8.0
+  },
+  {
+    "domain": "clone_zh",
+    "group": "clone_cross_emo",
+    "slot": 0,
+    "label": "zh clone male happy",
+    "target_emotion": "Happy",
+    "caption": "[SPEECH]: <d>[Chinese][Mandarin][Happy] 没问题，明天下午咱们老地方见，我把刚烘好的咖啡豆一起带过去！</d>",
+    "ref_audio": "/mnt/data04/480634/public/0_DATA/1_AUDIO/zhizhou_soul/private_chat_06_03/denoised_test_files/ffe45c31-be0d-409e-bd70-98b96db8a74a.wav",
+    "prompt_text": "啊，喜欢喝绿茶，没问题。我家里面冰箱还有，今年明前龙井，到时候给你带一个，一小罐，泡一跑喝，一喝。",
+    "duration": 8.0
+  },
+  {
+    "domain": "clone_zh",
+    "group": "clone_cross_emo",
+    "slot": 1,
+    "label": "zh clone male angry",
+    "target_emotion": "Angry",
+    "caption": "[SPEECH]: <d>[Chinese][Mandarin][Angry] 够了，别再找借口了，现在立刻把真正的问题说清楚！</d>",
+    "ref_audio": "/mnt/data04/480634/public/0_DATA/1_AUDIO/zhizhou_soul/private_chat_06_03/denoised_test_files/ffe45c31-be0d-409e-bd70-98b96db8a74a.wav",
+    "prompt_text": "啊，喜欢喝绿茶，没问题。我家里面冰箱还有，今年明前龙井，到时候给你带一个，一小罐，泡一跑喝，一喝。",
+    "duration": 8.0
+  },
+  {
+    "domain": "clone_zh",
+    "group": "clone_cross_emo",
+    "slot": 2,
+    "label": "zh clone male sad",
+    "target_emotion": "Sad",
+    "caption": "[SPEECH]: <d>[Chinese][Mandarin][Sad][Style: 失落疲惫] 我原以为大家会一直走下去，没想到最后还是散了。</d>",
+    "ref_audio": "/mnt/data04/480634/public/0_DATA/1_AUDIO/zhizhou_soul/private_chat_06_03/denoised_test_files/ffe45c31-be0d-409e-bd70-98b96db8a74a.wav",
+    "prompt_text": "啊，喜欢喝绿茶，没问题。我家里面冰箱还有，今年明前龙井，到时候给你带一个，一小罐，泡一跑喝，一喝。",
+    "duration": 8.0
+  },
+  {
+    "domain": "clone_zh",
+    "group": "clone_cross_emo",
+    "slot": 3,
+    "label": "zh clone female sad",
+    "target_emotion": "Sad",
+    "caption": "[SPEECH]: <d>[Chinese][Mandarin][Sad] 其实我也早就猜到了结果，只是实在舍不得就这么结束。</d>",
+    "ref_audio": "/mnt/data04/480634/public/0_DATA/1_AUDIO/zhizhou_soul/private_chat_06_03/denoised_test_files/d7cfce75-a3ee-4690-a525-e84f5783cbd4.wav",
+    "prompt_text": "其实生存类游戏你要玩明白也是挺难的 你像那缺氧 哎呦 你得自己学好多知识呢",
+    "duration": 8.0
+  },
+  {
+    "domain": "clone_zh",
+    "group": "clone_cross_emo",
+    "slot": 4,
+    "label": "zh clone female angry",
+    "target_emotion": "Angry",
+    "caption": "[SPEECH]: <d>[Chinese][Mandarin][Angry][Style: 严厉批评] 这件事我早就提醒过你，为什么偏要等到出事才后悔？</d>",
+    "ref_audio": "/mnt/data04/480634/public/0_DATA/1_AUDIO/zhizhou_soul/private_chat_06_03/denoised_test_files/d7cfce75-a3ee-4690-a525-e84f5783cbd4.wav",
+    "prompt_text": "其实生存类游戏你要玩明白也是挺难的 你像那缺氧 哎呦 你得自己学好多知识呢",
+    "duration": 8.0
+  },
+  {
+    "domain": "clone_en",
+    "group": "clone_cross_emo",
+    "slot": 5,
+    "label": "en clone cross-emo angry",
+    "target_emotion": "Angry",
+    "caption": "[SPEECH]: <d>[English][Angry] That is completely unacceptable! You promised this would be finished before midnight!</d>",
+    "ref_audio": "/mnt/data04/480634/public/0_DATA/1_AUDIO/SPEECH/hifitts-2/audio_44khz/16/1525/16_1525_fame_fortune_0910_librivox-fameandfortune_01_alger_46.flac",
+    "prompt_text": "Yes,\" said Dick, \"and I might have saved more if I'd begun sooner.\" \"How long has it taken you to save it up?\" \"About nine months.",
+    "duration": 8.0
+  },
+  {
+    "domain": "clone_en",
+    "group": "clone_cross_emo",
+    "slot": 6,
+    "label": "en clone cross-emo sad",
+    "target_emotion": "Sad",
+    "caption": "[SPEECH]: <d>[English][Sad][Style: sad and sighing] I waited by the station until the last train left, hoping you would still show up.</d>",
+    "ref_audio": "/mnt/data04/480634/public/0_DATA/1_AUDIO/SPEECH/hifitts-2/audio_44khz/16/1525/16_1525_fame_fortune_0910_librivox-fameandfortune_01_alger_46.flac",
+    "prompt_text": "Yes,\" said Dick, \"and I might have saved more if I'd begun sooner.\" \"How long has it taken you to save it up?\" \"About nine months.",
+    "duration": 8.0
+  },
+  {
+    "domain": "clone_en",
+    "group": "clone_cross_emo",
+    "slot": 7,
+    "label": "en clone cross-emo whisper",
+    "target_emotion": "Fearful",
+    "caption": "[SPEECH]: <d>[English][Fearful][Style: tense and anxious] Keep your voice down, someone is walking right past the window.</d>",
+    "ref_audio": "/mnt/data04/480634/public/0_DATA/1_AUDIO/SPEECH/hifitts-2/audio_44khz/16/1525/16_1525_fame_fortune_0910_librivox-fameandfortune_01_alger_46.flac",
+    "prompt_text": "Yes,\" said Dick, \"and I might have saved more if I'd begun sooner.\" \"How long has it taken you to save it up?\" \"About nine months.",
+    "duration": 8.0
+  },
+  {
+    "domain": "clone_cross",
+    "group": "clone_cross_lang",
+    "slot": 0,
+    "label": "cross-lingual zh ref to en",
+    "target_emotion": "Happy",
+    "caption": "[SPEECH]: <d>[English][Happy] Hey everyone, it is great to finally meet you all in person today!</d>",
+    "ref_audio": "/mnt/data04/480634/public/0_DATA/1_AUDIO/zhizhou_soul/private_chat_06_03/denoised_test_files/ffe45c31-be0d-409e-bd70-98b96db8a74a.wav",
+    "prompt_text": "啊，喜欢喝绿茶，没问题。我家里面冰箱还有，今年明前龙井，到时候给你带一个，一小罐，泡一跑喝，一喝。",
+    "duration": 8.0
+  },
+  {
+    "domain": "clone_cross",
+    "group": "clone_cross_lang",
+    "slot": 1,
+    "label": "cross-lingual en ref to zh",
+    "target_emotion": "Neutral",
+    "caption": "[SPEECH]: <d>[Chinese][Mandarin][Neutral] 欢迎大家来到今晚的直播间，接下来我们先来看看最新的演示效果。</d>",
+    "ref_audio": "/mnt/data04/480634/public/0_DATA/1_AUDIO/SPEECH/hifitts-2/audio_44khz/16/1525/16_1525_fame_fortune_0910_librivox-fameandfortune_01_alger_46.flac",
+    "prompt_text": "Yes,\" said Dick, \"and I might have saved more if I'd begun sooner.\" \"How long has it taken you to save it up?\" \"About nine months.",
+    "duration": 8.0
+  },
+  {
+    "domain": "clone_cross",
+    "group": "clone_cross_lang",
+    "slot": 2,
+    "label": "cross-lingual zh ref to ja",
+    "target_emotion": "Neutral",
+    "caption": "[SPEECH]: <d>[Japanese] 皆さんこんにちは、今日は新しい音声モデルの結果を一緒に確認しましょう。</d>",
+    "ref_audio": "/mnt/data04/480634/public/0_DATA/1_AUDIO/zhizhou_soul/private_chat_06_03/denoised_test_files/ffe45c31-be0d-409e-bd70-98b96db8a74a.wav",
+    "prompt_text": "啊，喜欢喝绿茶，没问题。我家里面冰箱还有，今年明前龙井，到时候给你带一个，一小罐，泡一跑喝，一喝。",
+    "duration": 8.0
+  },
+  {
+    "domain": "clone_cross",
+    "group": "clone_cross_lang",
+    "slot": 3,
+    "label": "cross-lingual zh ref to yue",
+    "target_emotion": "Happy",
+    "caption": "[SPEECH]: <d>[Cantonese][Happy] 大家好，今日天气真系好舒服，我地一齐出去饮茶啦！</d>",
+    "ref_audio": "/mnt/data04/480634/public/0_DATA/1_AUDIO/zhizhou_soul/private_chat_06_03/denoised_test_files/d7cfce75-a3ee-4690-a525-e84f5783cbd4.wav",
+    "prompt_text": "其实生存类游戏你要玩明白也是挺难的 你像那缺氧 哎呦 你得自己学好多知识呢",
+    "duration": 8.0
+  },
+  {
+    "domain": "clone_cross",
+    "group": "clone_cross_lang",
+    "slot": 4,
+    "label": "cross-lingual zh ref to ko",
+    "target_emotion": "Neutral",
+    "caption": "[SPEECH]: <d>[Korean] 안녕하세요 여러분, 오늘 새로운 음성 합성 모델의 결과를 함께 들어보겠습니다.</d>",
+    "ref_audio": "/mnt/data04/480634/public/0_DATA/1_AUDIO/zhizhou_soul/private_chat_06_03/denoised_test_files/ffe45c31-be0d-409e-bd70-98b96db8a74a.wav",
+    "prompt_text": "啊，喜欢喝绿茶，没问题。我家里面冰箱还有，今年明前龙井，到时候给你带一个，一小罐，泡一跑喝，一喝。",
+    "duration": 8.0
+  },
+  {
+    "domain": "clone_robust",
+    "group": "clone_robust",
+    "slot": 0,
+    "label": "robust short 2s ref zh",
+    "target_emotion": "Neutral",
+    "caption": "[SPEECH]: <d>[Chinese][Mandarin][Neutral] 即使参考音频只有两秒多，声音的音色和咬字也应该保持清晰自然。</d>",
+    "ref_audio": "/mnt/data04/480634/public/0_DATA/1_AUDIO/zhizhou_soul/private_chat_06_03/denoised_test_files/48a516b7-17fc-4421-9026-452d9f8d8fbf.wav",
+    "prompt_text": "所以你抖音、抖音看过了吗？",
+    "duration": 8.0
+  },
+  {
+    "domain": "clone_robust",
+    "group": "clone_robust",
+    "slot": 1,
+    "label": "robust long 14s theatrical ref",
+    "target_emotion": "Neutral",
+    "caption": "[SPEECH]: <d>[Chinese][Mandarin][Neutral] 明天早上出发之前记得检查一下天气预报，山里早晚温差还是挺大的。</d>",
+    "ref_audio": "/mnt/data04/480634/public/0_DATA/1_AUDIO/TTS/ISCSLP2026-CoT-TTS/movie-en1/dialogue_segments/63b7f4ed-3c55-4335-be47-79af079ca7d0.flac",
+    "prompt_text": "多美丽呀！要是没有酒，那太可惜了嘛。是啊，你去拿坛酒来，我们喝两杯，还可以划酒拳，还有谁输了就罚喝一杯，而且还要脱光身上的衣服，你说这好不好玩啊？",
+    "duration": 8.0
+  },
+  {
+    "domain": "clone_robust",
+    "group": "clone_robust",
+    "slot": 2,
+    "label": "robust en spk2 excited",
+    "target_emotion": "Excited",
+    "caption": "[SPEECH]: <d>[English][Excited][Style: cheerful and excited] We just crossed the finish line ahead of schedule, thank you all for the hard work!</d>",
+    "ref_audio": "/mnt/data04/480634/public/0_DATA/1_AUDIO/SPEECH/hifitts-2/audio_44khz/19/6395/19_6395_history_england_1209_librivox-ecclesiasticalhistoryofengland_02_bede_26.flac",
+    "prompt_text": "Benedict had enriched it with many treasures which he brought with him from his travels.",
+    "duration": 8.0
+  }
+]

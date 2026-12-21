@@ -344,13 +344,18 @@ def load_weights(model: nn.Module, ckpt: Path, weights: str = "ema") -> str:
         if file.is_file():
             from safetensors.torch import load_file
 
-            state = load_file(str(file))
             if _is_sharded(model):
+                import torch.distributed as dist
                 from torch.distributed.checkpoint.state_dict import StateDictOptions, set_model_state_dict
 
-                set_model_state_dict(model, state, options=StateDictOptions(full_state_dict=True))
+                distributed = dist.is_available() and dist.is_initialized()
+                is_rank0 = (not distributed) or dist.get_rank() == 0
+                # Only rank 0 reads the 43 GB fp32 file and broadcasts shards to other ranks (avoids 8x host RAM).
+                state = load_file(str(file)) if is_rank0 else {}
+                opts = StateDictOptions(full_state_dict=True, broadcast_from_rank0=distributed)
+                set_model_state_dict(model, state, options=opts)
             else:
-                model.load_state_dict(state, strict=True)
+                model.load_state_dict(load_file(str(file)), strict=True)
             return name
         if name in present:
             import torch.distributed.checkpoint as dcp

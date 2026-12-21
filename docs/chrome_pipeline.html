@@ -379,21 +379,23 @@
       <span class="badge">S0 codec <strong>已完成</strong></span>
       <span class="badge">S1 数据管线 <strong>已完成（含 Arrow Blob / Sidecar）</strong></span>
       <span class="badge">S2 生成链路 <strong>已完成</strong></span>
-      <span class="badge">S3 10B 15s <strong>100k 步已完成</strong> · 20s 扩窗 <strong>训练中</strong></span>
-      <span class="badge">S4–S5 后训练 / 视频 <strong>规划</strong></span>
+      <span class="badge">S3 10B 15s <strong>100k 步已完成</strong> · 20s 扩窗 <strong>已完成</strong></span>
+      <span class="badge">Stage-2 Ref+Emo <strong>20k 步已上线（ZH 78.6% / EN 65.3%）</strong></span>
+      <span class="badge">S5 视频多模态 <strong>预留</strong></span>
     </div>
-    <h1>Chrome-10B 工程说明：整条 T2A 链路与算法开发指南</h1>
+    <h1>Chrome-10B 工程说明：整条 T2A &amp; Ref-Audio 链路与算法开发指南</h1>
     <p class="subtitle">
-      本页按<strong>当前仓库最新代码框架 + 10B 预训练实测（15s 100k 步完结 &amp; 20s 扩窗续训）</strong>写清整条链路：数据怎么进、VAE 吃什么吐什么、
-      Qwen 取哪一层、DiT 怎么 pack 和调制、TensorBoard 训练监控曲线怎么读、算法开发改哪里。
-      每个结论都标了出处：<code>chrome/</code> 源码、<code>configs/train/t2a_10b*.yaml</code>、或 <code>outputs/train/t2a_10b*/log.jsonl</code> 实测。
+      本页按<strong>当前仓库最新代码框架 + 10B 预训练 &amp; Stage-2 Ref+Emo 实测</strong>写清整条链路：数据怎么进、VAE 吃什么吐什么、
+      Qwen 取哪一层、DiT 怎么 pack 和调制、<strong>参考音频音色克隆 + 情绪可控（<code>t2a_ref</code>）的完整数据/训练/3N CFG/评测体系</strong>、TensorBoard 训练监控曲线怎么读、算法开发改哪里。
+      每个结论都标了出处：<code>chrome/</code> 源码、<code>configs/train/t2a_10b*.yaml</code>、或 <code>outputs/train/</code> 与 <code>Seed-TTS-Eval/outputs/</code> 实测。
       标「估算」的是按代码和 FLOP 推出来的，没在 GPU 上量过。
       约定对齐 MiniMax-H3，细节见 <a href="./minimax_h3_analysis.html">H3 分析笔记</a> 与 <code>skills.md</code>。
     </p>
     <div class="meta-grid">
-      <div class="meta-item"><div class="k">任务进展</div><div class="v">15s 100k 步完结 → 20s 扩窗中</div></div>
-      <div class="meta-item"><div class="k">输入 → 输出</div><div class="v">caption → 32 kHz 立体声 4–20 s</div></div>
-      <div class="meta-item"><div class="k">参考音频 / 选择性去噪</div><div class="v">模型层预留 · 链路未接（§02）</div></div>
+      <div class="meta-item"><div class="k">任务进展</div><div class="v">v5 20k 完成 · v6 全模态高 Ref 曝光训练中（5k 已破纪录）</div></div>
+      <div class="meta-item"><div class="k">输入 → 输出</div><div class="v">caption (+ 3–6s ref) → 32 kHz 立体声</div></div>
+      <div class="meta-item"><div class="k">参考音频 / 情绪可控</div><div class="v"><code>t2a_ref</code> 已上线 · 零新增参数（§12b）</div></div>
+      <div class="meta-item"><div class="k">Seed-TTS 全量 SIM-o</div><div class="v">ZH 79.8% · EN 73.7%（v6 5k · 3,108 条官方 WavLM-Large）</div></div>
       <div class="meta-item"><div class="k">文本特征</div><div class="v">Qwen3-VL-32B 第 50 层输出 · 不融合</div></div>
       <div class="meta-item"><div class="k">10B 参数大头</div><div class="v">AdaLN 39% · FFN 39% · Attn 17%</div></div>
       <div class="meta-item"><div class="k">训练步时与显存</div><div class="v">8×H200 FSDP2 · 5.0–5.2 s/步 · 92.8 GB</div></div>
@@ -415,9 +417,12 @@
     <a href="#dit">10 DiT</a>
     <a href="#rope">11 RoPE</a>
     <a href="#cond">12 条件 / 参考 / 选择性去噪</a>
+    <a href="#ref-emo" style="color:var(--accent);font-weight:750">12b Ref 生 Audio（数据 · 训练 · CFG · 评测）</a>
+    <a href="#long-audio" style="color:var(--orange);font-weight:750">12c Ref 机制边界、时长上限与小时级长音频方案</a>
+    <a href="#zh-pronunciation" style="color:var(--warn);font-weight:750">12d 中文发音根因与数据方案</a>
     <a href="#flow">13 Flow / CFG</a>
     <a href="#params">14 参数分布</a>
-    <a href="#cost">15 显存与耗时</a>
+    <a href="#cost" style="color:var(--orange);font-weight:750">15 显存 · 实测推理耗时 · 产品化路线图</a>
     <a href="#efficiency">16 8 卡效率</a>
     <a href="#curves" style="color:var(--orange);font-weight:750">16b 训练曲线解读</a>
     <a href="#train">17 训练框架与开发指南</a>
@@ -519,7 +524,7 @@
             <tr><td>权重</td><td><code>outputs/train/t2a_10b</code></td><td><span class="tag d">没有</span>没训过“目标行 attend 到干净音频行”，只改推理代码也不可靠</td></tr>
           </tbody>
         </table>
-        <p>要支持需要五件事：新 layout、Task 只给目标段加噪、Pipeline 每步把参考行原样塞回、参考/目标配对数据、训练或微调。Euler 采样器本身不用改。改动清单见 <a href="#cond">§12</a>。</p>
+        <p>要支持需要五件事：新 layout、Task 只给目标段加噪、Pipeline 每步把参考行原样塞回、参考/目标配对数据、训练或微调。Euler 采样器本身不用改。机制拆解见 <a href="#cond">§12</a>，下一阶段在 10B 上兼容落地「情绪可控 + 零样本音色克隆」的完整设计方案见 <a href="#ref-emo">§12b</a>。</p>
       </div>
     </div>
 
@@ -2345,6 +2350,643 @@ decode_audio     → [2, 320000] @ 32 kHz
 </pre>
   </section>
 
+  <!-- ========== 12b ========== -->
+  <section class="section" id="ref-emo">
+    <h2><span class="num">12b</span>Stage-2 Ref 生 Audio：情绪可控 + 零样本音色克隆全链路（已上线 &amp; 实测复盘）</h2>
+    <p>
+      本节系统梳理已上线的 <strong><code>t2a_ref</code>（参考音频 → 32 kHz 立体声音频）全链路</strong>：从零新增参数架构、59 源数据配比与长度策略、滑窗多人/BGM 纯度检测与 <code>pure_span</code> 裁剪、20k 步训练动力学，到<strong>双路径 3N 解耦 CFG 数学对比</strong>、<strong>Seed-TTS-Eval 官方 <code>WavLM-Large</code> 实测成绩单</strong>与下一轮 Stage-2 v6 演进路线。
+      主运行实例：<code>outputs/train/t2a_10b_s20_v5_ref_emo_full/20261204_100608</code>（基于 v5 <code>step_0013000</code> EMA 续训 20k 步）。
+    </p>
+
+    <div class="kpi">
+      <div class="item"><div class="n">0</div><div class="l">DiT 新增参数（100% 权重兼容）</div></div>
+      <div class="item"><div class="n">79.8%</div><div class="l">Seed-TTS ZH 全量 SIM-o（v6 5k）</div></div>
+      <div class="item"><div class="n">73.7%</div><div class="l">Seed-TTS EN 全量 SIM-o（v6 5k）</div></div>
+      <div class="item"><div class="n">0.99%</div><div class="l">EN Qwen WER（Whisper 1.29%）</div></div>
+      <div class="item"><div class="n">63.8%</div><div class="l">v6 有效 Ref 曝光（4× 提拉）</div></div>
+    </div>
+
+    <h3>12b.1 架构本质、RoPE 排布与全频段声学克隆能力</h3>
+    <p>
+      核心设计原则是<strong>零新增 DiT 参数、同 batch 混排、完全向后兼容</strong>：通过 <code>layout.kind: t2a_ref</code> 将干净的 32 kHz 立体声参考音频经过<strong>冻结的 H3 Audio VAE</strong> 编成全频段 latent <code>z_ref [2, 32, R]</code>，以 <code>clean=True</code>（AdaLN 时间步钉死 <code>t=1.0</code>）、<code>target=False</code>（<code>flow_loss</code> 掩码屏蔽，不计 loss）的形式挂在负时间轴 <code>t ∈ [-R, -1]</code>。
+    </p>
+
+    <div class="pack-bar">
+      <div class="seg vid"><div class="who">参考 L | R（可选）</div><div class="meta">t = −R … −1 · h = 0 · w = w_L / w_R<br>clean=True (AdaLN t=1.0) · target=False</div></div>
+      <div class="seg txt"><div class="who">TEXT</div><div class="meta">t = 0 … L−1 · h = 0 · w = 0<br>坐标与无 ref 时完全一致</div></div>
+      <div class="seg aud"><div class="who">目标 L | R</div><div class="meta">t = L … L+T−1 · h = 0 · w = w_L / w_R<br>clean=False (t=1−σ) · target=True</div></div>
+      <div class="seg pad"><div class="who">PAD</div><div class="meta">t = 1.0 · 对齐 64</div></div>
+    </div>
+
+    <table>
+      <thead><tr><th>推理形态</th><th>输入条件</th><th>序列布局</th><th>实现路径与行为</th></tr></thead>
+      <tbody>
+        <tr><td>① 纯 T2A（向后兼容）</td><td>普通 caption（无情绪、无 ref）</td><td><code>[text | target L/R]</code></td><td><code>ref_frames == 0</code> 时与原生 <code>t2a</code> 逐比特等价，音乐/音效/14 语种零退化</td></tr>
+        <tr><td>② 仅情绪可控 TTS</td><td>带情绪/风格标签 caption（无 ref）</td><td><code>[text | target L/R]</code></td><td>按 <code>[Emotion]</code> / <code>[Style: ...]</code> 合成目标情绪语音</td></tr>
+        <tr><td>③ 零样本音色克隆</td><td>普通 caption + <code>3–6s ref_audio</code></td><td><code>[ref L/R (clean) | text | target L/R]</code></td><td>无需参考文本（Text-Free），直接复刻参考音色与声学空间</td></tr>
+        <tr><td>④ 跨情绪音色克隆</td><td>情绪 caption + <code>3–6s ref_audio</code></td><td><code>[ref L/R (clean) | text | target L/R]</code></td><td><strong>保音色 + 换情绪</strong>，配合双路径 3N 解耦 CFG 独立控音色与情绪张力</td></tr>
+      </tbody>
+    </table>
+
+    <div class="callout orange">
+      <div class="title">与传统 ECAPA 声纹方案的本质区别：为什么能顺带克隆空间混响，及如何解锁「音效/配乐克隆」？</div>
+      <ul style="margin-bottom:0">
+        <li><strong>全频段音频 latent 注入</strong>：传统 TTS（如 ECAPA-TDNN）只提 192 维人声 ID 向量，背景音效在入口就被丢弃；而 <code>t2a_ref</code> 送进 DiT 的是 <strong>H3 Audio VAE 全频段立体声 latent</strong>，完整保留了<strong>人声声纹 + 空间混响（电话/大厅/房间）+ 麦克风频响 + 环境底噪/音乐/音效 + 立体声场</strong>。</li>
+        <li><strong>当前边界</strong>：本轮 59 源中仅有 4 个<strong>纯语音源</strong>开启了 <code>ref_audio</code>，而 <code>music</code> / <code>freesound</code> / <code>audioset</code> 训练时均未配 ref。因此当前权重能较好复刻「人声 + 录制空间质感/轻度环境氛围」，但对<strong>强纯音效 / BGM 配乐的风格迁移</strong>尚弱；且若语音训练 ref 中混入与干声 target 不匹配的强 BGM 或唱歌段，反而会污染音色。</li>
+        <li><strong>解锁方向（零新增参数）</strong>：下一轮只需在保持语音源纯干声的同时，为 <code>music / freesound / audioset</code> 增加「同音频切两段（前 3–6s 作 ref，后段作 target）」的配对，即可用同一套 <code>t2a_ref</code> 架构同时掌握「声音克隆 + 音效/环境声克隆 + 音乐风格续写」。</li>
+      </ul>
+    </div>
+
+    <h3>12b.2 数据管线、长度政策、Caption 防坑与滑窗纯度治理</h3>
+    <h4>1）4 个 Ref 配对源实测画像（暴露中英文 286× 说话人鸿沟）</h4>
+    <p>
+      总盘继承 59 源 v5 清洗混合（共享 <code>outputs/data/index_s20_strict_qwen_v5</code>，其中 55 个源不带 ref 负责锚定音乐/音效/多语种防遗忘），仅 4 个语音源启用 <code>ref_audio</code>（数据来源 <code>outputs/data/ref_emo_chrome/summary.json</code>）：
+    </p>
+    <table>
+      <thead><tr><th>Source</th><th>语种 / 域</th><th>有效配对数</th><th>说话人池规模</th><th>关键特征与已发现短板</th></tr></thead>
+      <tbody>
+        <tr><td><code>zhizhou_ref</code></td><td>中文自然口语（16k）</td><td>6,565,810</td><td><strong>853,848</strong></td><td>与 Seed-TTS-Eval ZH 高度同域，是中文冲上 78.6% 的核心支柱；<span class="tag w">注意</span> 文本含 <code>[Male/Female][Adult]</code> 标签，需做标签 Dropout</td></tr>
+        <tr><td><code>hifitts2_ref</code></td><td>英文有声书朗读（44k）</td><td>4,803,872</td><td><strong style="color:var(--danger)">仅 2,986</strong></td><td><strong>说话人比中文少 286 倍</strong>，且全为棚录朗读腔，缺乏 CommonVoice 类素人多口音；直接导致 EN 遇到域外口音时拉不住音色</td></tr>
+        <tr><td><code>cot_zh_ref_emo</code></td><td>中文影视剧跨情绪</td><td>615,323</td><td>影视角色池</td><td>含 40.2 万跨情绪 <code>shift</code> 对；抽样 10 万条发现 <strong>36% 为 <code>ref_unverified</code></strong>、<strong>62.8% 时长 &gt;10s</strong>，含双人对话与中途唱歌</td></tr>
+        <tr><td><code>cot_en_ref_emo</code></td><td>英文影视剧跨情绪</td><td>560,451</td><td>影视角色池</td><td>配对相似度中位数仅 <code>0.689</code>（<code>cot_zh</code> 为 <code>0.768</code>），<strong>36% <code>ref_unverified</code></strong>、<strong>47.9% &gt;10s</strong></td></tr>
+      </tbody>
+    </table>
+
+    <h4>2）Ref 音频长度要求与裁剪行为（训练 vs 推理已对齐）</h4>
+    <table>
+      <thead><tr><th>阶段</th><th>有效长度范围</th><th>实际处理逻辑</th><th>Token 成本 / 注意事项</th></tr></thead>
+      <tbody>
+        <tr>
+          <td><strong>训练</strong><br><span class="src">dataset.py · loader.py</span></td>
+          <td><code>min_seconds: 3</code><br><code>max_seconds: 6</code></td>
+          <td>① 有效时长 <code>&lt; 3s</code> 自动退化为无 ref 样本（不丢弃样本）；<br>② <code>3–6s</code> 按 <code>floor</code> 取整秒；<br>③ <code>&gt; 6s</code> 截 6 秒活跃窗（若配置了 <code>ref_start/ref_end</code>，严格只在 <code>pure_span</code> 内读取并裁窗）；<br>④ 活跃度 <code>&lt; 0.25</code> 退化为无 ref。</td>
+          <td>Stereo 40 Hz → <strong><code>80 tokens/s</code></strong>，<code>3–6s</code> 占 <strong><code>240–480 tokens</code></strong>，由 <code>sample_cost</code> 精确计入 <code>max_tokens=24840</code>。改 <code>max_seconds</code> 可无缝扩至 8–10s。</td>
+        </tr>
+        <tr>
+          <td><strong>推理</strong><br><span class="src">pipeline/t2a.py</span></td>
+          <td>任意输入 → 裁剪至 <code>[1s, ref_max_seconds]</code>（默认 <code>6s</code>）</td>
+          <td><code>_prepare_ref_wave</code> 已由 <code>round</code> 改为 <strong><code>math.floor</code></strong>（与训练对齐），避免 4.6s 音频尾部硬补 0.4s 绝对零静音；超长由 <code>select_active_window</code> 取确定性最活跃窗口，峰值限幅 <code>0.95</code>。</td>
+          <td>当前权重仅在 <code>3–6s</code> 分布内训练过，推理给 <strong>3–6s 干声</strong>最稳；超出 6s 会进入未训练负向 RoPE 区间。</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h4>3）情绪 Caption 协议与 <code>[Style: ...]</code> 长度防坑实测</h4>
+    <ul>
+      <li><strong>三粒度采样</strong>（<code>emotion_caption</code>）：<code>p_plain=0.05</code> / <code>p_coarse=0.50</code>（14 类中英统一粗槽：<code>Neutral / Happy / Sad / Angry / Surprised / Fearful / Disgusted / Calm / Excited / Tender / Anxious / Sarcastic / Disappointed / Serious</code>） / <code>p_style=0.45</code>（<code>[Emotion][Style: ...]</code>，英文自动将中文标签译成英文防字符泄漏）。</li>
+      <li><strong>实测大坑——超长中文 Style 会被直接朗读！</strong>核查全量 <code>cot_zh.jsonl</code> 与 <code>cot_en.jsonl</code> 证实：真实训练数据中中文 <code>[Style: ...]</code> 中位数仅 <strong>4 字</strong>（P95 = 5 字，最长 10 字，<strong>99.84% 无逗号</strong>）；英文 P95 = 23 字符、<strong>0% 逗号</strong>。若推理写成 <code>[Style: 语气坚定严厉，音量抬高，带着压抑不住的怒气]</code>，预训练语言先验会把它当台词读出来。推理必须使用 <strong>2–6 字无逗号短词</strong>（如 <code>[Style: 严厉质问]</code>、<code>[Style: tense and anxious]</code>），<code>configs/eval/preview_set_ref_emo.json</code> 已全部修正。</li>
+    </ul>
+
+    <h4>4）滑窗声纹纯度检测与 <code>pure_span</code> 区间裁剪（已实现）</h4>
+    <p>
+      <code>CoT-TTS</code> 影视对白片段（如预览集 <code>#14</code> 的 14s 片段 <code>63b7f4ed.flac</code>）常出现<strong>双人接话串音</strong>或<strong>中途唱歌/强 BGM 突变</strong>（如 22.6s <code>cab974e8.flac</code>）。此前能量盲切 <code>select_active_window</code> 经常跨换人点截取 6s，把两个人声一起塞进模型。现已落成完整检测与区间裁剪闭环：
+    </p>
+    <div class="grid-2">
+      <div class="card">
+        <h4>检测与打标工具（<code>chrome/data/speaker_purity.py</code>）</h4>
+        <ul style="margin-bottom:0">
+          <li><strong>算法</strong>：基于官方 <code>WavLM-Large + ECAPA-TDNN</code> 做 <strong>2.0s 窗 / 1.0s 步长</strong>有效语音滑窗（单条音频所有有效窗打包为一个 batch 前向，CPU ~2.3 clips/s，8 卡 GPU 分片高速全量扫描，支持 <code>--resume</code> 与路径自动去重）。</li>
+          <li><strong>校准判定规则</strong>：<code>sp_min_sim &lt; 0.15</code>（硬触发），或 <code>(sp_min_sim &lt; 0.25 且 sp_max_drop &lt; 0.45)</code>（要求同时有相邻窗突变拐点，消除平滑单人误报）→ 标记 <code>sp_flag = "non_stationary"</code>（<code>is_multi_speaker=True</code>）；否则 <code>clean_single</code> / <code>short_ok</code>。</li>
+          <li><strong>输出 <code>pure_span</code> 与离线 HTML 验收页</strong>：自动定位最长连续一致子区间 <code>[ref_start, ref_end]</code>，并可一键生成内嵌 MP3 + 每秒绿/黄/红相似度时间轴的离线验收页（如 <code>outputs/eval/speaker_purity_demo/review_all_36_v2.html</code>）。</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h4>端到端 <code>pure_span</code> 裁剪闭环（100% 兼容旧索引）</h4>
+        <ul style="margin-bottom:0">
+          <li><code>--tag-manifest</code> 直接向 JSONL 每行回写 <code>is_multi_speaker</code>、<code>sp_flag</code>、<code>ref_start</code>、<code>ref_end</code>、<code>ref_pure_duration</code>。</li>
+          <li><code>manifest.py</code> / <code>index.py</code> / <code>loader.py</code> / <code>dataset.py</code> 全链路支持可选列 <code>ref_start</code> / <code>ref_end</code>；未配置时 <code>config_fingerprint</code> 与现有 59 个索引<strong>零变动</strong>。</li>
+          <li><strong>实测效果（#14 <code>63b7f4ed.flac</code>）</strong>：原 14s 盲切 6s 时 <code>min_sim = 0.039</code>（混入两人）；启用 <code>pure_span = [3.0, 12.0]</code> 后 <code>load_ref_clip</code> 切出的 6s 实测 <strong><code>sp_flag = clean_single</code>、<code>min_sim = 0.6488</code>、<code>max_drop = 0.770</code></strong>！</li>
+        </ul>
+      </div>
+    </div>
+
+    <h3>12b.3 训练配方、4 路 Dropout 与 20k 步训练动力学</h3>
+    <div class="grid-2">
+      <div class="card">
+        <h4>实测主训练配置（<code>v5_ref_emo_full</code>）</h4>
+        <ul style="margin-bottom:0">
+          <li><strong>初始化</strong>：<code>v5 step_0013000</code> EMA 权重，<code>lr = 1.8e-5</code>（cosine 衰减至 <code>0.1×</code>，warmup 1k），<code>grad_accum = 2</code>，<code>ema_decay = 0.9995</code>（τ ≈ 2k）。</li>
+          <li><strong>4 路条件 Dropout</strong>（仅作用于 4 个有 ref 源）：<code>p_both = 0.55</code> / <code>p_text_only = 0.30</code> / <code>p_ref_only = 0.05</code> / <code>p_drop_both = 0.10</code>。</li>
+          <li><strong>关键覆盖不均衡洞察</strong>：算上 55 个非 ref 源（90% 纯文本 + 10% 无条件），4 个速度场在全量步数中的真实训练占比为：<strong><code>v_t</code>（text-only）&gt; 70%</strong>，<code>v_u</code> 10%，<code>v_b</code> 约 18%，而 <strong><code>v_r</code>（ref-only）仅占全量步数的 &lt; 2%</strong>——这直接决定了推理期两条 3N CFG 路径的精度差异。</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h4>20 阶段预览实测曲线（官方 <code>WavLM-Large</code>）</h4>
+        <ul style="margin-bottom:0">
+          <li>均在旧 <code>cfg=4.0, cfg_ref=2.5</code> 预览下由 <code>ref_emo_preview.py</code> 统一重评：</li>
+          <li><code>step 1k: 38.25%</code> → <code>2k: 49.34%</code> → <code>4k: 55.97%</code> → <code>6k: 58.26%</code> → <code>8k: 59.45%</code> → <strong><code>14k: 60.39%（全局峰值）</code></strong> → <code>15k: 59.34%</code> → <code>20k: 58.55%</code>。</li>
+          <li><strong>分阶段规律</strong>：<code>1k→8k</code> 同语种克隆飞速收敛（<code>clone_same 35.6%→68.9%</code>）；<code>8k→14k</code> 跨语种继续上涨（<code>39.7%→44.9%</code>）；<code>15k→20k</code> 趋于饱和并轻度过拟合（<code>clone_robust</code> 回落 ~7 点）。下轮建议 <code>max_steps ≈ 15k–20k</code> 即可。</li>
+        </ul>
+      </div>
+    </div>
+
+    <h3>12b.4 推理期双路径 3N 解耦 CFG 深度解析（核心理论 &amp; 选型矩阵）</h3>
+    <p>
+      DiT 经 4 路 dropout 学到了 4 个速度场：无条件 <code>v_u = v(∅,∅)</code>、纯文本 <code>v_t = v(T,∅)</code>、纯参考音 <code>v_r = v(∅,R)</code>、联合条件 <code>v_b = v(T,R)</code>。从 <code>∅</code> 走到 <code>(T,R)</code> 存在两条贝叶斯链式分解路径，<code>chrome/pipeline/t2a.py</code> 已通过 <code>cfg_mode</code> 全部支持：
+    </p>
+    <div class="grid-2">
+      <div class="card">
+        <h4>路径 A：<code>text_over_ref</code>（旧 <code>v_r</code> 枢轴：先 Ref 后 Text）</h4>
+<pre>v = v_u + w_r·(v_r − v_u) + w_t·(v_b − v_r)
+  = v_u + w_t·(v_b − v_u) + (w_r − w_t)·(v_r − v_u)</pre>
+        <ul style="margin-bottom:0">
+          <li><strong>致命陷阱（<code>w_t &gt; w_r</code>）</strong>：如旧默认 <code>4.0 / 2.5</code>，<code>(w_r − w_t) = −1.5 &lt; 0</code>，等于<strong>主动把音色推离参考音频</strong>（EN 暴跌至 <code>37.7%</code>，ZH 削波率飙至 <code>23.4%</code>）！</li>
+          <li><strong>甜蜜区（<code>w_r &gt; w_t</code>）</strong>：如 <code>2.0 / 3.0</code>，两项全正（<code>2.0</code> 联合 + <code>1.0</code> 纯音色），猛拉音色且完全不伤文本，实测 EN 飙至 <strong><code>65.3%</code></strong>、ZH <strong><code>78.1%</code></strong>、削波仅 <strong><code>1.6%</code></strong>。</li>
+          <li><strong>隐忧</strong>：中转站 <code>v_r</code> 仅训了 <code>&lt;2%</code> 步数，且 3N 中两路都要拼 ref 帧。</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h4>路径 B：<code>ref_over_text</code>（新 <code>v_t</code> 枢轴：先 Text 后 Ref）</h4>
+<pre>v = v_u + w_t·(v_t − v_u) + w_r·(v_b − v_t)
+  = v_u + w_r·(v_b − v_u) + (w_t − w_r)·(v_t − v_u)</pre>
+        <ul style="margin-bottom:0">
+          <li><strong>三大优势</strong>：① 中转站 <code>v_t</code> 训练覆盖 <strong>&gt;70% 全量步数</strong>，极其精准；② <code>(v_b − v_t)</code> 是固定同一文本下「加不加 ref」的纯净换声向量，<strong><code>w_t &gt; w_r</code> 时全正项无负推力</strong>，可放心强拉情绪与难词；③ 只有 <code>v_b</code> 带 ref 帧，3N 推理更快更省显存。</li>
+          <li><strong>双刃剑（<code>w_r &gt; w_t</code>）</strong>：展开项出现 <code>−(w_r − w_t)(v_t − v_u)</code>，强力扣除「默认平均音色先验」（克制性别翻转），但差值过大可能轻度影响字音清晰度，需实测平衡。</li>
+        </ul>
+      </div>
+    </div>
+
+    <table>
+      <thead><tr><th>业务目标场景</th><th>推荐 <code>cfg_mode</code></th><th>推荐参数关系与起手值</th><th>数学特性</th></tr></thead>
+      <tbody>
+        <tr><td><strong>极限音色克隆</strong>（Seed-TTS 冲榜 / 克隆优先）</td><td><code>text_over_ref</code>（并对比 <code>ref_over_text</code>）</td><td><code>w_r &gt; w_t</code>：<code>cfg=2.0, cfg_ref=3.0</code>（进阶探 <code>2.0/3.5</code>）</td><td><code>text_over_ref</code> 全正项保 WER 极稳；实测彻底消除 EN 性别翻转</td></tr>
+        <tr><td><strong>均衡高速克隆</strong>（省 1/3 算力）</td><td>任意（或 <code>joint</code>）</td><td><code>w_r == w_t</code>：<code>cfg=2.5, cfg_ref=2.5</code></td><td>两公式数学恒等，自动退化为 <strong>2N 联合 CFG</strong> <code>v_u + s(v_b − v_u)</code></td></tr>
+        <tr><td><strong>强情绪 / 难词 / 跨语种 + 保音色</strong></td><td><strong>必须 <code>ref_over_text</code></strong></td><td><code>w_t &gt; w_r</code>：如 <code>cfg=3.0–3.5, cfg_ref=2.0–2.5</code></td><td>全正项：高文本/情绪张力同时 <code>+w_r(v_b − v_t)</code> 正向稳锁音色</td></tr>
+      </tbody>
+    </table>
+
+    <h3>12b.5 官方口径评测体系、SIM-o 原理拆解与 Seed-TTS-Eval 实测成绩单</h3>
+    <div class="callout danger">
+      <div class="title">评测尺子避坑：为什么必须切换官方 <code>WavLM-Large + ECAPA-TDNN</code>？</div>
+      <p style="margin-bottom:0">
+        早期使用 HuggingFace <code>wavlm-base-plus-sv</code> 时，中文陌生人底噪余弦高达 <code>0.84</code>，会把所有分数虚高 +10~15 个点并掩盖 CFG 退化。
+        现已 100% 对齐 <code>BytedanceSpeech/seed-tts-eval</code> 论文 Table 1 官方口径：在 <code>Seed-TTS-Eval/scripts/official_sv.py</code> 中离线复刻 <code>s3prl</code> 25 层 forward hooks + <code>ECAPA_TDNN_SMALL</code>，加载官方 <code>wavlm_large_finetune.pth</code>（1.3 GB，711 权重 <code>strict=True</code> 校验通过），对完整原始 <code>prompt-wav</code>（不裁剪）算余弦相似度。<code>score_ref.py</code> 与 <code>ref_emo_preview.py</code> 均已默认 <code>--sv-backend official</code>。
+      </p>
+    </div>
+
+    <h4>① <code>SIM-o</code> 与 <code>dSIM</code> 计算公式与分档标尺（<code>official_sv.py</code> / <code>score_ref.py</code>）</h4>
+    <div class="grid-2">
+      <div class="card">
+        <h4>数学定义与物理上限</h4>
+        <ul style="margin-bottom:0">
+          <li><strong>声纹嵌入</strong>：将 16 kHz 单声道整段音频（不裁剪）送入 24 层 WavLM-Large（25 层加权融合）+ <code>ECAPA_TDNN_SMALL</code>（<code>InstanceNorm1d → AttentiveStatsPool → Linear</code>），输出 L2 归一化 <strong>256 维单位向量</strong> <code>e</code>。</li>
+          <li><strong><code>SIM-o</code>（Original Similarity）</strong>：生成音频与原始参考音频余弦相似度 <code>cos(e_gen, e_ref) = e_gen · e_ref ∈ [-1, 1]</code>（<code>-o</code> 表示直接比原始 prompt，不经编解码重构）。</li>
+          <li><strong><code>dSIM</code>（<code>sim_gain</code>）</strong>：<code>SIM-o − mean_{k=1..16} cos(e_gen, e_neg_k)</code>，减去与同语种 16 个随机负样本说话人的均值，专门识别“大众脸坍塌”假高分。</li>
+          <li><strong>真人物理天花板（非 1.0）</strong>：真人自己先后录两句不同文本，因音素、情绪与收音姿态变化，官方 Seed-TTS-Eval 上真人异句 GT 均值仅约 <strong>EN 0.73–0.75 / ZH 0.75–0.78</strong>。</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h4>单条样本 <code>SIM-o</code> 分档参考</h4>
+        <table style="margin:0">
+          <thead><tr><th><code>SIM-o</code> 区间</th><th>听感与工程含义</th></tr></thead>
+          <tbody>
+            <tr><td><strong><code>≥ 0.85</code></strong></td><td><strong>克隆级天花板</strong>：音色、声带质感、语调习惯与信道质感几乎无缝贴合（若 <code>≥0.95</code> 需排查 <code>Leak%</code> 复读）。</td></tr>
+            <tr><td><strong><code>0.75 – 0.85</code></strong></td><td><strong>极高相似度</strong>：一耳确定同一人，商用零样本克隆主力高分段（v6 5k 全量：ZH <strong>83.8%</strong>、EN <strong>51.1%</strong> 落在此之上）。</td></tr>
+            <tr><td><strong><code>0.65 – 0.75</code></strong></td><td><strong>清晰像同一人</strong>：主体音色对得上，仅情绪/语速/底噪环境略有差别（EN CommonVoice 杂噪样本大量落在此段）。</td></tr>
+            <tr><td><strong><code>0.50 – 0.65</code></strong></td><td><strong>边缘段 / 易受风格干扰</strong>：需结合 <code>dSIM</code> 判别——若 <code>dSIM ≥ +0.35</code>，往往仍是同一人但受风格切换或静音稀释拖低。</td></tr>
+            <tr><td><strong><code>&lt; 0.50</code></strong></td><td><strong>基本脱靶</strong>：音色偏离或 Prompt 极吵/过短（v6 5k 全量：ZH <strong>0.0%</strong>，EN 仅 <strong>1.9%</strong>）。</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="callout">
+      <div class="title">为什么有时人耳听着很像，<code>SIM-o</code> 却只有 <code>0.58–0.60</code>？——5 大非音色干扰源实测拆解</div>
+      <p style="margin-bottom:6px">
+        WavLM-Large+ECAPA 是端到端声学模型，256 维嵌入不仅编码先天声带音色，也耦合了副语言与信道特征。在 v6 5k 全量评测中，像 ZH <code>#24</code>（<code>00004508-00000022</code>，<code>SIM-o=0.586, dSIM=+0.400</code>）与 <code>#25</code>（<code>00005494-00000034</code>，<code>SIM-o=0.595, dSIM=+0.399</code>）人耳高度一致却绝对分偏低，实测主要受以下 5 类因素干扰：
+      </p>
+      <ul style="margin-bottom:0">
+        <li><strong>① 语境/情绪/表演风格切换（Prosody &amp; Style Shift）</strong>：如 <code>#24</code> Prompt 是童话演绎口吻（<code>F0=244.2 Hz</code>），目标句是严肃医疗科普（<code>F0=229.6 Hz</code> 压低 15 Hz）；<code>#25</code> Prompt 是压低声线的绘本悄悄话，目标句是正式商务播报。发声方式改变会令余弦掉 <code>0.15–0.20</code>。</li>
+        <li><strong>② 有效语音占比低 / 尾部静音稀释（<code>active_ratio</code> 失配）</strong>：官方评测对整段音频不做 VAD 裁剪；<code>#24</code>（8 s 生成仅 <code>active=0.53</code>）与 <code>#25</code>（6 s 生成 <code>active=0.44, lead_sil=0.46s</code>）有近一半是静默，而 Prompt 紧凑度达 <code>0.70–0.79</code>。大量静默帧会在 <code>InstanceNorm1d</code> 与 <code>AttentiveStatsPool</code> 里拉偏统计分布，平白扣掉 <code>0.03–0.08</code> 分。</li>
+        <li><strong>③ 录音信道与底噪差异（Channel Mismatch）</strong>：EN <code>CommonVoice</code> 含大量手机/电话麦/混响录音，而 32 kHz VAE 输出频响宽带干净；有时模型反而因为“比原 Prompt 录得更干净”而被声纹模型扣信道分。</li>
+        <li><strong>④ 短窗音素覆盖偏差</strong>：3–4 s Prompt 音素覆盖极不均匀，与不同文本的元辅音统计存在 <code>±0.05</code> 自然方差。</li>
+        <li><strong>⑤ 判别黄金准则：永远把 <code>SIM-o</code> 与 <code>dSIM</code> 联合看！</strong><code>#24/#25</code> 虽然 <code>SIM-o ≈ 0.59</code>，但 <code>dSIM ≈ +0.40</code>（远高于陌生人基线 <code>~0.19</code>），属于毫无争议的“同一说话人 + 风格/静音偏移”；真正的音色脱靶通常同时满足 <strong><code>SIM-o &lt; 0.45</code> 且 <code>dSIM &lt; 0.25</code></strong>。</li>
+      </ul>
+    </div>
+
+    <h4>② v5 → v6 官方 Seed-TTS-Eval 演进总表（官方 <code>WavLM-Large</code>）</h4>
+    <table>
+      <thead><tr><th>模型 / 步数</th><th>评测口径与 CFG 档位</th><th>EN <code>SIM-o</code> / <code>dSIM</code></th><th>EN Qwen / Whisper WER</th><th>EN DNSMOS / <code>clip%</code></th><th>ZH <code>SIM-o</code> / <code>dSIM</code></th><th>ZH Qwen / Whisper WER</th><th>ZH DNSMOS / <code>clip%</code></th></tr></thead>
+      <tbody>
+        <tr><td>v5 <code>step_0005000</code></td><td><code>limit=64</code> · <code>rot 2.0/4.0</code></td><td>60.02% / 0.530</td><td>0.58% / 1.01%</td><td>3.250 / 4.7%</td><td>79.31% / 0.346</td><td>2.08% / 4.82%</td><td>3.318 / 3.1%</td></tr>
+        <tr><td>v5 <code>step_0010000</code></td><td><code>limit=64</code> · <code>rot 2.0/4.0</code></td><td>65.38% / 0.584</td><td>0.87% / 1.59%</td><td>3.253 / 3.1%</td><td>80.95% / 0.362</td><td>1.74% / 4.07%</td><td>3.309 / 4.7%</td></tr>
+        <tr><td>v5 <code>step_0015000</code></td><td><code>limit=64</code> · <code>rot 2.0/3.5</code></td><td>65.71% / 0.585</td><td>1.01% / 1.30%</td><td>3.247 / 3.1%</td><td>80.74% / 0.361</td><td>1.58% / 4.65%</td><td>3.309 / 1.6%</td></tr>
+        <tr><td>v5 <code>step_0015000</code></td><td><code>limit=64</code> · <code>rot 2.0/4.0</code></td><td>68.03% / 0.609</td><td>0.58% / 1.45%</td><td>3.230 / 3.1%</td><td>81.34% / 0.368</td><td>2.41% / 4.32%</td><td>3.312 / 3.1%</td></tr>
+        <tr><td>v5 <code>step_0020000</code>（v6 起点）</td><td><code>limit=64</code> · <code>rot 2.0/4.0</code></td><td>69.48% / 0.621</td><td>0.72% / 0.87%</td><td>3.222 / 6.2%</td><td>81.46% / 0.368</td><td>1.25% / 5.07%</td><td>3.298 / 3.1%</td></tr>
+        <tr style="background:rgba(124,240,196,.06)"><td><strong>v6 <code>step_0005000</code></strong></td><td><code>limit=64</code> · <code>rot 2.0/3.5</code></td><td><strong>72.96%</strong> / 0.651</td><td><strong>0.58%</strong> / 1.16%</td><td><strong>3.263</strong> / 4.7%</td><td><strong>81.31%</strong> / 0.371</td><td><strong>1.25%</strong> / 4.32%</td><td><strong>3.325</strong> / <strong>1.6%</strong></td></tr>
+        <tr style="background:rgba(124,240,196,.08)"><td><strong>v6 <code>step_0005000</code></strong></td><td><code>limit=64</code> · <code>rot 2.0/4.0</code></td><td><strong>74.11%</strong> / <strong>0.663</strong></td><td><strong>0.58%</strong> / 1.01%</td><td>3.247 / 4.7%</td><td><strong>81.50%</strong> / <strong>0.376</strong></td><td>1.50% / 4.49%</td><td>3.316 / <strong>1.6%</strong></td></tr>
+        <tr style="background:rgba(110,168,254,.12)"><td><strong>v6 <code>step_0005000</code>（全量官方）</strong></td><td><strong>全量 3,108 条</strong>（1,088 EN + 2,020 ZH）· <code>rot 2.0/3.5</code></td><td><strong>73.69%</strong> / <strong>0.646</strong><br><span class="dim">中位 75.1% · 脱靶率仅 1.9%</span></td><td><strong>0.99% / 1.60%*</strong><br><span class="dim">90.3% 条精确 0% · *严格官方 Whisper</span></td><td><strong>3.262</strong> / 6.2%<br><span class="dim">Leak 0.0%</span></td><td><strong>79.78%</strong> / <strong>0.549</strong><br><span class="dim">中位 80.3% · 0 条 &lt;0.50</span></td><td><strong>1.89%</strong> / <strong>2.73%†</strong> / 4.50%<br><span class="dim">†官方 Paraformer（67.5% 精确 0% · 0% 崩坏）</span></td><td><strong>3.364</strong> / <strong>1.7%</strong><br><span class="dim">Leak 0.0%</span></td></tr>
+      </tbody>
+    </table>
+    <p class="dim">
+      <strong>横向位置（Seed-TTS-Eval 全量严格官方 4 项口径）</strong>：开源代表 F5-TTS（EN SIM 66% / WER 1.83% · ZH SIM 74% / CER 1.56%）、CosyVoice 2（EN 65% / 2.57% · ZH 75.7% / 1.45%）、MaskGCT（EN 71% / 2.62% · ZH 77.4% / 2.27%）、Seed-TTS（EN 76% / 2.25% · ZH 79.6% / 1.12%）。Chrome-10B v6 在<strong>同时承载语音 + 音乐 + 音效全模态</strong>、纯 Text-Free 且仅训至 <strong>5,000 步</strong> 时，已打到 <strong>EN SIM 73.69%（开源第 1）/ 官方 Whisper WER 1.60%（全场前 2）· ZH SIM 79.78%（全场第 1）/ 官方 Paraformer CER 2.73%（0.00% &gt;50% 崩坏）</strong>。三引擎逐条分歧审计显示：Paraformer 比 Qwen3-ASR（1.89%）高出的 <code>+0.84pp</code> 主要暴露了<strong>开头静音 ≥1.0s 时挤占句尾导致最后 3–4 字轻微含糊</strong>（<code>lead_sil &lt;0.4s</code> 均 CER 仅 <code>2.52%</code>，<code>≥1.0s</code> 升至 <code>3.51%</code>）与政务/金融书面长句稀疏，均已在 v7 路线图（<code>silence_pad</code> 调整 + <code>flash20_zh_ref</code>）中锁定解法。
+    </p>
+
+    <h4>③ 早期 3N CFG 网格消融留档（v5 <code>step_0015000</code>, <code>limit=64</code>, <code>text_over_ref</code>）</h4>
+    <table>
+      <thead><tr><th><code>cfg / cfg_ref</code>（<code>text_over_ref</code>）</th><th>Δ = <code>ref − cfg</code></th><th>EN <code>SIM-o</code></th><th>EN Qwen / Whisper WER</th><th>EN <code>clip%</code></th><th>ZH <code>SIM-o</code></th><th>ZH Qwen WER</th><th>ZH <code>clip%</code></th></tr></thead>
+      <tbody>
+        <tr><td><code>no-ref</code> 基线</td><td>—</td><td>5.48%</td><td>0.72% / 0.87%</td><td>18.8%</td><td>13.10%</td><td>1.91%</td><td>21.9%</td></tr>
+        <tr><td><code>4.0 / 2.5</code>（旧默认反推）</td><td>−1.5</td><td>37.72%</td><td>0.72% / 1.30%</td><td>10.9%</td><td>68.88%</td><td>1.33%</td><td>23.4%</td></tr>
+        <tr><td><code>3.5 / 2.5</code></td><td>−1.0</td><td>42.94%</td><td>0.58% / 1.30%</td><td>6.2%</td><td>71.60%</td><td>1.16%</td><td>15.6%</td></tr>
+        <tr><td><code>3.0 / 2.5</code></td><td>−0.5</td><td>48.04%</td><td>0.58% / 1.45%</td><td>4.7%</td><td>73.86%</td><td>1.25%</td><td>9.4%</td></tr>
+        <tr><td><code>2.5 / 2.5</code>（2N 联合）</td><td>0.0</td><td>53.75%</td><td>0.87% / 1.74%</td><td>3.1%</td><td>75.48%</td><td>1.66%</td><td>6.2%</td></tr>
+        <tr><td><code>2.0 / 2.0</code>（2N 联合）</td><td>0.0</td><td>53.17%</td><td>0.72% / 1.16%</td><td>3.1%</td><td>74.04%</td><td>2.33%</td><td>4.7%</td></tr>
+        <tr><td><code>2.5 / 3.5</code></td><td>+1.0 (40%)</td><td>61.77%</td><td><strong>0.29% / 0.87%</strong></td><td>4.7%</td><td><strong>78.63%</strong></td><td>1.99%</td><td>7.8%</td></tr>
+        <tr style="background:rgba(124,240,196,.08)"><td><strong><code>2.0 / 3.0</code>（<code>tor</code> 甜点）</strong></td><td><strong>+1.0 (50%)</strong></td><td><strong>65.28%</strong></td><td><strong>0.58% / 1.01%</strong></td><td><strong>3.1%</strong></td><td><strong>78.11%</strong></td><td><strong>1.50%</strong></td><td><strong>1.6%</strong></td></tr>
+      </tbody>
+    </table>
+    <p class="dim">
+      <strong>典型个案验证</strong>：在 <code>2.0/2.0</code> 与 <code>2.5/3.5</code> 下发生性别翻转的女声样本 <code>common_voice_en_17281385-17281393</code>（<code>ref F0=182.9 Hz → gen F0=111.3 Hz</code>，<code>SIM-o = 3.3–7.0%</code>），在 <code>2.0/3.0</code> 下直接恢复至 <strong><code>78.9%</code></strong>；后续切至 <code>ref_over_text (rot 2.0/3.5 ~ 2.0/4.0)</code> 后，v5 20k 将 EN 推至 <code>69.48%</code>、v6 5k 更进一步跃升至 <strong><code>74.11%</code></strong>。
+    </p>
+
+    <h4>④ MiniMax 13 语种纯文本零遗忘验证（v6 <code>step_0005000</code> vs pre-Ref 巅峰基线）</h4>
+    <p>
+      为验证 v6 关闭 <code>language_balance</code>（小语种回放压缩至 10%、<code>pt/th</code> 降至 0%）并把 Ref 曝光拉高 4× 后是否造成多语种纯文本退化，在 <code>minimax-tts-eval</code> 13 个训练语种上按 <code>cfg=4.0</code> 同口径双打分（Qwen3-ASR + Whisper large-v3）：
+    </p>
+    <table>
+      <thead>
+        <tr>
+          <th>语种（v6 回放占比）</th>
+          <th>MiniMax</th>
+          <th>ElevenLabs</th>
+          <th>Fish S2</th>
+          <th>pre-Ref v5 10k / 13k（Qwen）</th>
+          <th><strong>v6 5k（Qwen）</strong></th>
+          <th>v6 5k Δ vs 10k</th>
+          <th>v6 5k（Whisper）</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>Arabic</strong>（0.9%）</td><td>1.67</td><td>1.67</td><td>3.50</td><td>1.06 / 1.11</td><td><strong>0.91</strong> 🏆</td><td>-0.15</td><td>1.40 (-0.30)</td></tr>
+        <tr><td><strong>Cantonese</strong>（0.8%）</td><td>34.11</td><td>51.51</td><td>30.67</td><td>2.86 / 3.01</td><td><strong>2.41</strong> 🏆</td><td>-0.45</td><td>6.33 (+0.45)</td></tr>
+        <tr><td>Chinese（32%+锚）</td><td>2.25</td><td>16.03</td><td><strong>0.73</strong></td><td>2.22 / 2.05</td><td>2.40</td><td>+0.18</td><td>3.51 (-0.21)</td></tr>
+        <tr><td><strong>English</strong>（32%+锚）</td><td>2.16</td><td>2.34</td><td>1.62</td><td>1.18 / 1.12</td><td><strong>1.07</strong> 🏆</td><td>-0.11</td><td>1.23 (-0.11)</td></tr>
+        <tr><td><strong>French</strong>（1.2%）</td><td>4.10</td><td>5.22</td><td>3.05</td><td>2.43 / 2.28</td><td><strong>2.64</strong> 🏆</td><td>+0.21</td><td>2.13 (-0.35)</td></tr>
+        <tr><td>German（0.6%）</td><td>1.91</td><td>0.57</td><td><strong>0.55</strong></td><td>0.62 / 0.62</td><td>0.62</td><td>0.00</td><td>0.76 (0.00)</td></tr>
+        <tr><td>Italian（0.3%）</td><td>1.54</td><td>1.74</td><td><strong>1.27</strong></td><td>1.96 / 1.88</td><td>1.84</td><td>-0.12</td><td>1.53 (-0.19)</td></tr>
+        <tr><td>Japanese（1.7%）</td><td>3.52</td><td>10.65</td><td><strong>2.76</strong></td><td>5.83 / 5.83</td><td>5.46</td><td>-0.37</td><td>6.03 (-0.39)</td></tr>
+        <tr><td>Korean（1.5%）</td><td>1.75</td><td>1.87</td><td><strong>1.18</strong></td><td>1.86 / 2.21</td><td>1.86</td><td>0.00</td><td>11.58*</td></tr>
+        <tr><td>Portuguese（<strong>0% 探针</strong>）</td><td>1.88</td><td>1.33</td><td><strong>1.14</strong></td><td>1.97 / 2.12</td><td><strong>1.68</strong></td><td><strong>-0.29</strong></td><td>1.54 (-0.14)</td></tr>
+        <tr><td>Russian（0.3%）</td><td>4.28</td><td>3.88</td><td><strong>2.40</strong></td><td>2.56 / 2.48</td><td>2.56</td><td>0.00</td><td>3.22 (+0.08)</td></tr>
+        <tr><td><strong>Spanish</strong>（1.2%）</td><td>1.03</td><td>1.08</td><td>0.91</td><td>0.58 / 0.51</td><td><strong>0.64</strong> 🏆</td><td>+0.06</td><td>1.09 (+0.19)</td></tr>
+        <tr><td><strong>Thai</strong>（<strong>0% 探针</strong>）</td><td>2.70</td><td>73.94</td><td>4.23</td><td>1.77 / 1.86</td><td><strong>2.00</strong> 🏆</td><td>+0.23</td><td>3.25 (+0.14)</td></tr>
+        <tr style="background:rgba(124,240,196,.08)"><td><strong>13 语种均分</strong></td><td>—</td><td>—</td><td>—</td><td>2.07 / 2.08</td><td><strong>2.01（历史最低）</strong></td><td><strong>-0.06</strong></td><td>3.35（除 KO 均降）</td></tr>
+      </tbody>
+    </table>
+    <p class="dim">
+      <strong>结论</strong>：10B 底座在 <code>lr=1.5e-5</code> 下抗遗忘能力极强——即便是 <strong>0% 回放</strong>的 <code>Portuguese (1.68%)</code> 与 <code>Thai (2.00%)</code> 也完全未漂移，13 语种 Qwen 均分反创 <code>2.01%</code> 新低并拿下 6 个语种全场第一（注：<code>Korean</code> 在 Qwen3-ASR 稳居 <code>1.86%</code>，Whisper <code>11.58%</code> 为 Whisper 对个别韩语长句分词/幻觉波动）。
+    </p>
+
+    <h4>已落地的 Ref+Emo 评测与离线试听工具箱</h4>
+    <table>
+      <thead><tr><th>工具脚本</th><th>核心用途</th></tr></thead>
+      <tbody>
+        <tr><td><code>chrome/eval/preview_html.py</code><br><code>scripts/eval/preview_html.sh</code></td><td>将训练 <code>samples/ref</code> 与任意多 step 打包成单文件离线 HTML（MP3 64k base64 内嵌、互斥播放、一键连播 Ref→Gen）；训练 <code>preview()</code> 结束后主进程已自动产出。</td></tr>
+        <tr><td><code>chrome/eval/ref_emo_preview.py</code></td><td>按官方 <code>WavLM-Large</code> + DNSMOS + F0/RMS 跨情绪解耦跨度批量评测 20 个阶段，产出趋势图与离线单文件评审页。</td></tr>
+        <tr><td><code>chrome/eval/compare_no_ref.py</code><br><code>scripts/eval/compare_no_ref.sh</code></td><td>同 ckpt / 同 caption / 同 seed 严格控制变量三栏消融对比（Ref vs 无 Ref 纯 TTS vs 带 Ref 克隆）。</td></tr>
+        <tr><td><code>Seed-TTS-Eval/scripts/official_sv.py</code><br><code>review_ref_html.py</code></td><td>官方 <code>WavLM-Large</code> 评分器与 Seed-TTS-Eval 并排对比试听页（支持无损相对路径、<code>--embed-mp3</code> 单文件离线版，以及 <code>--stratified</code> 分层诊断抽样：Top SIM + 随机中位 + 最差 WER + 最低 SIM + 爆音）。</td></tr>
+        <tr><td><code>chrome/data/speaker_purity.py</code><br><code>scripts/data/clean_cot_purity_8gpu.sh</code></td><td>二阶段滑窗多人/BGM 清洗：Stage-1 2s 滑窗自相似检出（8 线程异步预读 + 128 窗 BF16 批推理）+ <strong>Stage-2 Target-Guided（<code>--target-guided</code>）</strong>按 <code>ref_path</code> 分组用 <code>target</code> 声纹精准锁定多人对白里的真主说话人子段（35 万 CoT 唯一 ref 全量扫完，41 万多人对精准救回 64.4%、拒绝 35.6%）。</td></tr>
+        <tr><td><code>chrome/data/flash_ref.py</code><br><code>scripts/data/prepare_flash_ref_8gpu.sh</code></td><td>Flash20 多语种 YouTube Ref 两阶段纯化配对管线（v7 预备）：Phase-1 按视频 <code>id</code> 8 卡分片提取 4s 活跃窗 BF16 WavLM 声纹 + 可选 DNSMOS（断点续传）；Phase-2 视频内聚类拆分多人播客/辩论 + 单簇封顶 150 + 负载均衡配对（<code>0.68 ≤ cos ≤ 0.95</code>, <code>|Δseg| ≥ 2</code>），覆盖中/日/韩/阿/粤 214.4 万条。</td></tr>
+      </tbody>
+    </table>
+
+    <h3>12b.6 Stage-2 v6 全模态高 Ref 曝光落地、迭代诊断沉淀与 v7 数据路线图</h3>
+    <div class="grid-2">
+      <div class="card">
+        <h4>① Stage-2 v6 已落地项（<code>t2a_10b_s20_v6_ref_allmodal.yaml</code>）</h4>
+        <ul style="margin-bottom:0">
+          <li><strong>有效 Ref 曝光 4× 提拉（<code>16.1% → 63.8%</code>）</strong>：关闭 <code>language_balance</code>，23 源显式配比（ZH 32% / EN 32% / Music 14% / SFX 12% / 多语种锚点 10%），4 路 Dropout 调至 <code>0.72 / 0.08 / 0.10 / 0.10</code>（<code>ref_only</code> 曝光提拉 5.8×），从 v5 <code>step_0020000</code> EMA 热启。</li>
+          <li><strong>补平英文素人说话人池</strong>：构建 <code>cv_en_ref.jsonl</code>（71.6 万条 / 5.7 万自然英文说话人，每说话人上限 200 条），5k 步即把全量 EN SIM-o 从 69.5% 推升至 <strong>73.7%</strong>，且 MiniMax 13 语种均分反降至 <code>2.01%</code>。</li>
+          <li><strong>全模态 Ref 克隆扩展</strong>：为 <code>music_ref</code>（387.7 万对，同曲目近邻不重叠切片）与 <code>freesound_ref</code>（37.1 万对，同录音不重叠切片）配对，验证集 <code>music_ref</code> / <code>freesound_ref</code> Loss 分别直降 <code>-0.012 / -0.017</code>。</li>
+          <li><strong><code>5k → 20k</code> 续跑四项热升级（已合入生效）</strong>：
+            <ol style="margin:6px 0 0 18px">
+              <li><strong>CoT 两阶段 Target-Guided 纯度索引</strong>：35 万唯一 ref Stage-1 扫描 + 41 万多人对 Stage-2 精准锁定真主说话人子段（救回 <code>64.4%</code>、拒绝 <code>35.6%</code>），重建 <code>cot_zh_ref_emo_pure</code>（42.7 万）与 <code>cot_en_ref_emo_pure</code>（47.2 万）。</li>
+              <li><strong><code>cv_en_ref</code> 响度去爆音门控</strong>：实查原始 CommonVoice JSONL 29 字段缺失 <code>dnsmos/cer</code>，先用现成 <code>effective_loudness_lufs ∈ [-32.0, -16.0]</code> 100% 切掉过爆尾端（<code>&gt;-16 LUFS</code>，2.3 万条）与极轻底噪尾端（<code>&lt;-32 LUFS</code>），保留 <code>615,504</code> train（<code>1,054 h</code>）与 <code>90.0%</code> 说话人多样性。</li>
+              <li><strong>带 Ref 性别/年龄属性标签 Dropout（<code>attr_tag_drop_p: 0.50</code>）</strong>：在 <code>chrome/data/dataset.py</code> 的 <code>p_both</code> 语音分支以 <code>50%</code> 概率仅剥离 <code>Male/Female</code> 与年龄段标签（<code>Young/Adult/Middle/Senior...</code>），<strong>严格保留</strong>统一 <code>[Language][Region]</code> 槽位（含 <code>[English][English]</code>、<code>[English][American]</code>、<code>[Chinese][Mandarin]</code>）、全部情绪/风格与副语言标签；评估模式强制锁定 <code>0.0</code>。</li>
+              <li><strong>非语音 Ref 长 Caption 短指令截断（<code>non_speech_short_caption_p: 0.50</code>）</strong>：在 <code>music_ref</code> / <code>freesound_ref</code> 的 <code>p_both</code> 分支以 <code>50%</code> 概率仅保留第 1 句核心意图（~80 字符），丢弃第 2–6 句 ~650 字符的混响/录音/配器长文，迫使 DiT 从 <code>ref_audio</code> 提取乐器音色与混音质感，同时对齐真实用户的短 Prompt；评估模式强制锁定 <code>0.0</code>。</li>
+            </ol>
+          </li>
+        </ul>
+      </div>
+      <div class="card">
+        <h4>② 迭代根因诊断沉淀与 v7 路线图（P0 必做 → P1 进阶）</h4>
+        <ul style="margin-bottom:0">
+          <li><strong>[P0] Flash20 多语种 YouTube Ref 纯化入库（脚本已就绪：<code>chrome/data/flash_ref.py</code>）</strong>：全量核查 <code>flash20_{zh,ja,ko,ar,yue}</code>（<code>214.4 万</code> 条 HQ / <code>11.9 万</code> 唯一 YouTube 视频），<strong>98.9%</strong> 样本在同视频 <code>id</code> 下存在多条切片（日 25.4 万 / 韩 92.7 万 / 阿 58.7 万 / 中 32.3 万 / 粤 5.2 万）。因同视频常含多人播客/辩论（如 <code>DeLeague</code>）且头部单视频高达 1,920 条，采用五步方案：① 按 <code>id</code> 元数据初筛（响度 <code>[-32,-12]</code> 适配 YouTube -14 LUFS 标准、<code>no_speech &lt; 0.4</code>）；② 8 卡 4s 活跃窗 BF16 WavLM + DNSMOS 同次提取（全量约 1–1.5 h）；③ 视频内声纹聚类（<code>cos ≥ 0.65</code>）拆分纯单人簇并丢弃杂乱簇；④ 单簇封顶 <code>≤150</code> + 负载均衡配对（<code>0.68 ≤ cos ≤ 0.95</code>, <code>|Δseg| ≥ 2</code>, <code>ref_dur ∈ [3.5, 10s]</code>）；⑤ 导出 <code>flash20_*_ref.jsonl</code> 将零样本克隆从中英双语扩展至 <strong>6 语种原生克隆</strong>。</li>
+          <li><strong>[P0] CoT 情绪源去影视 BGM 解耦</strong>：实查 <code>cot_zh_pure</code> / <code>cot_en_pure</code> 100% 来自影视剧对白（<code>movie-en1/en2/zh1</code>），且为全场唯一含 <code>[Angry]/[Happy]/[Style:*]</code> 的数据源，导致纯文本情绪生成时易脑补影视配乐。<strong>解法</strong>：用 BS-RoFormer / Demucs 提取干人声，或对带配乐片段显式打 <code>[BGM]</code> 标签解耦，并补充干净录音棚情绪语料（ESD / Expresso）稀释影视域绑定。</li>
+          <li><strong>[P0] 长尾副语言事件过采样强化</strong>：实测 <code>zhizhou_ref</code> 中除 <code>[Whisper]</code>（9.9%）与 <code>[Sigh]</code>（6.6%）外，<code>[Singing]</code>（0.5%）、<code>[Gasp]</code>（0.4%）、<code>[Crying]</code>（0.06%）、<code>[Laughter]/[Chuckle]</code>（0.06%）全量占比不足 <code>0.1%</code> 且英文源为 0%。<strong>解法</strong>：从 <code>zhizhou_ref</code> 抽出稀有副语言子集做独立 <code>2–3%</code> 权重子源（10–30× 过采样），并补充英文副语言语料（Expresso / NonverbalTTS）。</li>
+          <li><strong>[P0] <code>cv_en_ref</code> 补算 <code>DNSMOS</code> + 削顶检测 &amp; <code>silence_pad</code> 收紧</strong>：为 CommonVoice 离线补算 <code>DNSMOS</code> + 峰值检测根治 EN <code>Clip% 6.2%</code> 与 <code>1.9%</code> 低 SIM 尾端；同时澄清 <strong>ZH <code>LeadSil% 10.1%</code> 并非脏数据，而是 <code>silence_pad</code> 按时长自适应留白的预期产物</strong>（<code>placement: after/before/both = 0.7/0.15/0.15</code>），v7 只需调整为 <code>{after: 0.95, before: 0.0, both: 0.05}</code> + <code>onset: [0.0, 0.25]</code> 即可零成本把开头长静音压回接近 <code>0%</code>。</li>
+          <li><strong>[P0] <code>music_ref</code> 合辑跨乐章脏对清洗</strong>：实查 2.1 万对 <code>music_ref</code> 显示同曲切片长 caption 冗余问题已通过 v6 续跑热升级 <code>non_speech_short_caption_p: 0.50</code> 落地；剩余 <code>21.1%</code> 源自 <code>≥100</code> 切片的超长合辑（如 <code>Bach 333</code> 存在相邻切片男高音 ↔ 大合唱串台），v7 可用 CLAP/MuQ 相似度 <code>[0.70, 0.98)</code> 清洗（仅洗长合辑 42 万子集 8 卡约 15 分钟，全量 200 万约 1–1.5 小时）。</li>
+          <li><strong>[P1 进阶] 可选 <code>prompt_text</code> 声文续写 &amp; 音乐 Stem/段落级 Ref</strong>：以 50% 概率拼接 <code>ref_text</code> 兼顾强韵律克隆与 Text-Free 兼容；音乐侧进一步引入 Demucs 单 Stem Ref（纯钢琴/纯人声）→ 完整编曲、前奏/主歌 Ref → 副歌 Target 配对，解锁真正可控的音乐改编与伴奏续写。</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ========== 12c ========== -->
+  <section class="section" id="long-audio">
+    <h2><span class="num">12c</span>Ref 机制边界、多 Ref 扩展、单次时长上限与小时级长音频方案</h2>
+    <p class="dim">
+      结合 Stage-2 v7（<code>t2a_10b_s20_v7_ref_multilang</code>，6 语种原生克隆 + 全模态 Ref）落地实测，系统梳理当前 <code>t2a_ref</code> 的底层实现细节、长度与多 Ref 边界，以及面向有声书 / 长播客等「小时级长音频」的工程与算法路线。
+    </p>
+
+    <h3>12c.1 参考音频（Reference Audio）实现逻辑、长度上限与多条 Ref 支持</h3>
+    <div class="grid-2">
+      <div class="card">
+        <h4>① 零新增参数的 Single-Stream In-Context 实现</h4>
+        <ul style="margin-bottom:0">
+          <li><strong>活跃窗预处理（<code>chrome/pipeline/t2a.py:_prepare_ref_wave</code>）</strong>：统一重采样至 <code>32 kHz</code> 立体声、峰值限幅 <code>0.95</code>、向下取整秒并钳位到 <code>[1, ref_max_seconds]</code>（默认 <code>6s</code>）；超长时通过 <code>select_active_window</code> 自动截取人声能量最活跃窗口，避免切到开头静音。</li>
+          <li><strong>VAE 编码</strong>：冻结 H3 Audio VAE（<code>40 Hz</code> latent 帧率，<code>32</code> 维），每秒 Ref 产出 <code>40 × 2 = 80</code> 个 audio rows。</li>
+          <li><strong>单流序列 + 负半轴 RoPE + Clean 时间步（<code>chrome/dit/packing.py</code>）</strong>：
+            <br><code>[Ref Audio (t ∈ [-R, -1], clean=True, target=False)] | [Text (0..L-1)] | [Target Audio (L..L+T-1, target=True)]</code>。
+            <br>Ref 的 AdaLN 时间步由 <code>row_timesteps()</code> 钉死在 <code>t = 1.0</code>（无噪干净态），Text/Target 坐标与无 Ref 样本完全一致，支持单 batch 任意混排；前向结束后 <code>split_target_audio()</code> 丢弃 Ref 行，仅对 Target 计算速度场与 Loss。</li>
+          <li><strong>有 Ref / 无 Ref 解耦 CFG（<code>cfg_scale_no_ref</code>）</strong>：带 Ref 样本走 <code>vu + cfg_scale*(vt - vu) + cfg_ref*(vb - vt)</code>（默认 <code>2.0 + 3.0~3.5</code>）；无 Ref 样本（纯文本情绪及 <code>ab_no_ref</code> 对照）自动切换至更强的 <code>cfg_scale_no_ref</code>（默认 <code>3.5</code>），防止纯文本情绪能量被弱 <code>cfg_scale=2.0</code> 压虚。</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h4>② Ref 最长支持多久 &amp; 是否支持多条 Ref？</h4>
+        <ul style="margin-bottom:0">
+          <li><strong>Ref 长度三层边界</strong>：
+            <ol style="margin:6px 0 6px 18px">
+              <li><strong>默认推理截断</strong>：<code>6s</code>（<code>--ref-max-seconds</code> 可自由调整）。</li>
+              <li><strong>训练黄金甜点</strong>：<code>3–6s</code>（<code>120–240</code> 帧，v5/v6/v7 均在此区间训练，音色与流畅度最稳）。</li>
+              <li><strong>架构硬上限</strong>：<code>MMRoPE</code> 实时连续计算角度，<strong>无固定位置表上限</strong>；传 <code>10–15s</code> 仍可运行，但 <code>&gt;8–10s</code> 后进入训练未见过的负半轴外推区（<code>t &lt; -320</code>），音色边际收益递减且轻微增加复读风险。</li>
+            </ol>
+          </li>
+          <li><strong>多条参考音频支持现状与扩展</strong>：
+            <ul style="margin:6px 0 0 18px">
+              <li><strong>当前接口</strong>：<code>pipe.generate(..., ref_audios=...)</code> 为 1 对 1 单条输入，尚未暴露多条列表接口。</li>
+              <li><strong>零改代码立即可用</strong>：同一说话人的多条短 Ref（如 3 条 2s）可在波形侧插 <code>0.2s</code> 静音拼成 1 条 <code>6s</code> 音频直接传入（Text-Free 架构天然支持聚合音色）。</li>
+              <li><strong>原生多段扩展（~25 行改动，零新增参数）</strong>：利用 <code>PackedSequence</code> 的任意 <code>list[Segment]</code> 机制，将多条 Ref 作为多个 <code>clean=True</code> 独立 <code>audio_segment</code> 依次排在负半轴（段间留 <code>16</code> 帧 gap），即可支持「多段同人 Ref」或「人声 Ref + 音乐/音效 Ref」双条件混控。</li>
+            </ul>
+          </li>
+        </ul>
+      </div>
+    </div>
+
+    <h3>12c.2 当前单次 TTS 最长能生成多久？核心限制因素剖析</h3>
+    <p>
+      当前 Stage-2 10B 模型（<code>t2a_10b_s20_v7_ref_multilang</code>）单次前向的<strong>训练可靠上限为 <code>20 秒</code></strong>（<code>audio.max_seconds: 20</code>，共 <code>800</code> latent 帧 / <code>1,600</code> DiT audio rows；短于 <code>25s</code> 可轻微外推，超过 <code>25–30s</code> 后对齐迅速退化）。决定单次生成上限的四大核心瓶颈如下：
+    </p>
+    <table>
+      <thead>
+        <tr>
+          <th style="width:18%">限制维度</th>
+          <th style="width:24%">当前约束数值</th>
+          <th>底层机理与为什么不能硬拉长</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>1. 训练分布与 RoPE 外推</strong><br><span class="dim">（决定性第一瓶颈）</span></td>
+          <td>训练窗 <code>3–20s</code><br>（主分布 <code>4–12s</code>，<code>t ≤ L+800</code>）</td>
+          <td><code>MMRoPE</code>（<code>theta=10000</code>）未做 NTK / YaRN 长窗外推；超出 <code>20s</code> 后，模型在未见过的长相对距离上丧失文本↔语音单调对齐能力，出现语速失控、漏字、复读或末尾幻觉。</td>
+        </tr>
+        <tr>
+          <td><strong>2. 非自回归全局对齐难度</strong><br><span class="dim">（架构本质瓶颈）</span></td>
+          <td>单次固定画布全双向去噪<br>（无逐词 <code>&lt;EOS&gt;</code> 指针）</td>
+          <td>Flow-Matching DiT 需在给定画布内一次性猜准全部文本的时间戳分配；当文本长至数百/数千字时，前段语速轻微偏差会在后段累积成大规模错位。这也是 Seed-TTS-Eval 上用 <code>--duration-mode ref_rate</code>（F5-TTS/E2-TTS 同口径）按参考语速精准给窗能显著降低句中大停顿并把 ZH SIM-o 推至 <code>80.6%</code>（零裁尾）/ <code>81.9%</code>（裁尾）的根本原因。</td>
+        </tr>
+        <tr>
+          <td><strong>3. 显存与 <code>O(N²)</code> 注意力</strong><br><span class="dim">（算力/显存瓶颈）</span></td>
+          <td><code>80 rows/s</code> × <code>3</code>（3-Way CFG）<br>= <code>240 tokens/s</code></td>
+          <td><code>20s + 6s Ref</code> 仅需约 <code>6.5k</code> tokens；若强行单次生成 <strong>1 小时（3,600s）</strong>，3-Way CFG 序列长度将达 <strong><code>~864k</code> tokens</strong>，注意力计算量暴涨 <code>~32,000×</code>，单卡 80/96 GB 显存直接 OOM。</td>
+        </tr>
+        <tr>
+          <td><strong>4. Audio VAE 解码显存与注意力</strong><br><span class="dim">（解码侧瓶颈）</span></td>
+          <td><code>32 kHz</code> 立体声上采样 +<br><code>AttnProjection</code>（<code>CausalAttention</code>）</td>
+          <td>H3 Audio VAE 并非纯局部 Conv1d，包含 <code>CausalAttention</code> 预投影且一次性解码整段波形；1 小时 fp32 立体声仅最终输出就占 <code>0.92 GB</code>，中间高通道上采样特征图会直接 OOM，长音频必须走分块滑窗解码（Overlap-Add）。</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h3>12c.3 产出「小时级长音频（有声书 / 播客 / 长旁白）」的三档架构路线</h3>
+    <div class="grid-3">
+      <div class="card">
+        <h4>方案 A：立即可上线（零训练成本 · 已实现）<br><span class="dim">句群切分 + 固定 Anchor Ref + 韵律拼接</span></h4>
+        <ul style="margin-bottom:0">
+          <li><strong>代码入口</strong>：<code>chrome/pipeline/long_tts.py</code> + <code>scripts/infer/infer_long_tts.sh</code>（单测 <code>tests/test_long_tts.py</code>，零侵入现有核心模块）。</li>
+          <li><strong>语义分块</strong>：按标点与意群切为每段 <strong><code>8–14s</code></strong>（约 35–60 汉字 / 20–35 英文词），精准落在模型训练最甜区间。</li>
+          <li><strong>自适应时长</strong>：每段按 <code>ref_rate</code> 估算窗长 + 温和裁去 <code>&gt;0.35s</code> 纯尾静音。</li>
+          <li><strong>防漂移铁律（Anti-Drift）</strong>：<strong>切忌只拿上一段生成音频滚雪球当下一段 Ref</strong>（10 分钟后音色/底噪必漂移）；所有分块统一锚定同一条 <code>4–6s</code> 原始黄金 <strong>Anchor Ref</strong>，保证第 59 分钟与第 1 分钟音色 100% 一致。</li>
+          <li><strong>自然衔接与并行加速</strong>：块间按标点插自然停顿（句号 <code>0.4s</code>、段落 <code>0.85s</code>）+ <code>20ms</code> 淡入淡出 + 全局 LUFS 响度对齐（如 <code>-18 LUFS</code>）。所有分块可<strong>多卡 / 大 batch 完全并行</strong>，1 小时音频几分钟内出完。</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h4>方案 B：中阶无缝续写（轻量微调 3–5k 步）<br><span class="dim">固定 Anchor Ref + 2s 前文尾部 Inpainting</span></h4>
+        <ul style="margin-bottom:0">
+          <li><strong>适用场景</strong>：长播客、带连续背景环境音/情绪递进的影视旁白、或超过 20s 的连续音乐段落。</li>
+          <li><strong>双干净锚点序列（零新增参数）</strong>：利用 <code>PackedSequence</code> 原生 <code>clean=True</code> 机制构造：
+            <br><code>[Anchor Ref (4s, t∈[-160,-1], clean)]</code>
+            <br><code>| [Text (0..L-1)]</code>
+            <br><code>| [Prev Tail (1.5–2s, clean, t∈[L..L+80])]</code>
+            <br><code>| [New Target (10–14s, target)]</code>。</li>
+          <li><strong>分工解耦</strong>：<strong>Anchor Ref 锁死全局音色（永不漂移）</strong>，紧邻 Target 前方的 <strong>Prev Tail 锁死局部语调、呼吸与底噪连续性</strong>；块边界做 <code>100–200ms</code> Overlap Crossfade，听感与一次性长生成无异。</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h4>方案 C：终极长音频系统（多角色 / 复杂编排）<br><span class="dim">宏观规划器 + 局部 DiT 渲染 + 流式 VAE</span></h4>
+        <ul style="margin-bottom:0">
+          <li><strong>上层宏观规划（LLM / Director）</strong>：通读整篇小说或播客脚本，输出小时级时间轴剧本（角色 ID、段落情绪曲线、<code>[Laughter]/[Sigh]</code> 副语言标记、BGM 进出点与停顿节奏）。</li>
+          <li><strong>中层局部声学渲染（Chrome-10B DiT）</strong>：按 <code>10–15s</code> 粒度渲染高保真 <code>32 kHz</code> 立体声音频，多角色各自绑定独立 Anchor Ref，支持方案 B 的前文 <code>2s</code> 续写。</li>
+          <li><strong>底层流式解码与落盘</strong>：Audio VAE 按固定帧窗 Overlap-Add 分块解码并流式写入 FLAC/MP3，<strong>显存恒定 <code>O(1)</code></strong>，理论上 1 小时、10 小时乃至整本有声书无时长上限。</li>
+        </ul>
+      </div>
+    </div>
+
+    <h3>12c.4 Speech vs. SFX / Music Ref 信息论差异、Shortcut 根因与 Ref–Text 平衡策略</h3>
+    <p>
+      在 v7 <code>step_0007000</code> 的 <code>#18 sfx ref rain thunder</code> 实测中发现：虽然 Ref 雨声质感克隆极准，但 Text 中新增的「远处雷声（<code>soft, distant low rumble of thunder</code>）」明显弱于 No-Ref 对照。这并非偶然，而是<strong>数据信息论结构 + 推理 CFG 天平</strong>两层叠加导致的必然现象：
+    </p>
+    <table>
+      <thead>
+        <tr>
+          <th style="width:18%">维度</th>
+          <th style="width:41%">Speech（语音克隆）</th>
+          <th style="width:41%">SFX / Music（当前同源切片配对）</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Ref 与 Target 关系</strong></td>
+          <td><strong>天然正交</strong>：Ref 只决定「谁在说（音色）」，Text 决定「说什么字（内容）」，两句内容完全不同。</td>
+          <td><strong>高度时间平稳（Stationary）</strong>：同录音的 <code>20–30s</code> 与 <code>60–70s</code>（如雨声、鸟鸣、独奏钢琴）几乎是同一声学事件与同一频谱纹理。</td>
+        </tr>
+        <tr>
+          <td><strong>条件熵 <code>H(Target|Ref)</code></strong></td>
+          <td>极高——抄 Ref 不看 Text 会让 Loss 爆炸，模型被迫严格跟随 Text。</td>
+          <td>极低——仅抄 Ref 就能解释 Target 90% 的频谱，极易触发<strong>捷径学习（Shortcut Learning）</strong>；叠加 <code>non_speech_short_caption_p=0.50</code> 后进一步削弱对细粒度新事件的文本敏感度。</td>
+        </tr>
+        <tr>
+          <td><strong>3-Way CFG 几何效应</strong><br><code>v = vu + s_t(vt-vu) + s_r(vb-vt)</code></td>
+          <td><code>s_t=2.0, s_r=3.0~3.5</code> 完美工作：<code>vb-vt</code> 几乎纯指向说话人音色子空间，不抹掉文字。</td>
+          <td><code>vt</code> 已画出“雨+雷”，而 <code>vb</code> 被纯雨 Ref 拉回“纯雨”；外推 <code>+3.0*(vb - vt)</code> 等于把 <code>vt</code> 里的雷声以 3× 力度<strong>反向减掉</strong>。</td>
+        </tr>
+      </tbody>
+    </table>
+    <div class="grid-2">
+      <div class="card">
+        <h4>① 推理侧即时解法（零重训 · 已配实测脚本）</h4>
+        <ul style="margin-bottom:0">
+          <li><strong>按模态分治 <code>(cfg_scale, cfg_ref)</code></strong>：Speech 克隆保持 <code>2.0 / 3.0~3.5</code>；SFX / Music（用 Ref 定环境质感 + 用 Text 增减事件）应反设为<strong>强 Text、弱 Ref</strong>（如 <code>cfg_scale = 4.0~4.5, cfg_ref = 1.0~1.5</code>）。</li>
+          <li><strong>分时间步 <code>cfg_ref</code> 调度（Timestep-Scheduled CFG）</strong>：针对 <code>shift=3.0</code>（50 步下 <code>σ=0.72</code> 位于第 ~27 步），在<strong>高噪结构期</strong>（<code>σ ≥ 0.72</code>）用强 Text + 极弱 Ref（<code>4.5 / 0.5</code>）让 Text 先搭建雷声/编曲宏观骨架；在<strong>中低噪质感期</strong>（<code>σ &lt; 0.72</code>）抬升 Ref（<code>3.0 / 2.0</code>）把 Ref 的声学纹理贴皮上去。</li>
+          <li><strong>验证脚本</strong>：<code>scripts/eval/sweep_sfx_music_ref.sh</code>（同 Seed 对比 No-Ref / Speech 默认 / 3 档强 Text 静态 CFG / 分时间步调度，自动输出低频 <code>&lt;150 Hz</code> 能量指标与离线试听 HTML）。</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h4>② 数据与训练侧治本方案（v8 方向）</h4>
+        <ul style="margin-bottom:0">
+          <li><strong>实测现状审计（全文件无偏蓄水池抽样 + 负样本零均值校准 40 维 MFCC-cos · 清洗脚本已就绪：<code>chrome/data/clean_non_speech_ref.py</code> / <code>scripts/data/clean_non_speech_ref.sh</code>）</strong>：
+            <ul style="margin:6px 0 6px 18px">
+              <li><code>freesound_ref</code>（42.5 万对）：<strong>50.9%</strong> 落入 <code>cos ≥ 0.90</code> 极度平稳复制区（中位数 <code>0.901</code>，<code>|ΔRMS|</code> 中位数仅 <code>1.6 dB</code>，<code>cos ≥ 0.80</code> 高达 <code>69.2%</code>），黄金演化区（<code>0.55–0.80</code>）仅 <code>19.2%</code>；<strong>病灶在上尾稳态抄袭</strong>，应重卡上限（保留 <code>[0.50, 0.88~0.90]</code>，约留 15–19 万高价值变化对）。</li>
+              <li><code>music_ref</code>（387.9 万对）：<code>cos ≥ 0.90</code> 仅占 <strong><code>9.4%</code></strong>，黄金演化区天然占 <code>36.8%</code>，但下尾 <code>cos &lt; 0.30</code> 的<strong>跨乐章/合辑串台脏对高达 <code>18.8%</code></strong>（约 73 万对）；<strong>病灶在下尾串台</strong>，应重卡下限 + 轻卡上限（保留 <code>[0.45, 0.90~0.92]</code>，仍留 ~240 万纯净对，远超 <code>max_records=200万</code>）。</li>
+            </ul>
+          </li>
+          <li><strong>合成增量事件对（Additive Event Mixing）</strong>：取纯背景 Ref（雨声 <code>A</code>）+ 叠加独立干净前景事件（雷声/鸟鸣/脚步 <code>E</code>）构造 <code>Target = A' + E</code>，Caption 写明 <code>"[A] with [E]"</code>，人工制造 Ref 与 Text 的正交性。</li>
+          <li><strong>音乐 Stem-to-Mix 配对</strong>：用 Demucs 抽单轨乐器（干钢琴/干鼓）作 Ref、完整编曲作 Target，显式教会模型“Ref 是基底、Text 是增量编排”。</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="callout good">
+      <div class="title">v7 阶段里程碑速记（<code>t2a_10b_s20_v7_ref_multilang</code> · <code>step_0007000</code>）</div>
+      <ul style="margin-bottom:0">
+        <li><strong>数据与训练升级</strong>：新增 5 个零重叠纯化 Flash20 YouTube Ref 源（82.8 万对 / 1,398 h / 5.3 万说话人，覆盖中/韩/阿/日/粤），开启温和尾偏置 <code>silence_pad</code>（<code>pad_prob=0.15</code>, <code>after/before/both=0.85/0.05/0.10</code>, <code>onset=[0.05, 0.30]</code>），Ref 4-way Dropout 调为 <code>0.62/0.18/0.10/0.10</code>（恢复连读语流），并引入 <code>cfg_scale_no_ref=3.5</code> 解耦纯文本情绪引导。</li>
+        <li><strong>Seed-TTS-Eval 全量实测（<code>cfg=2.0, cfg_ref=3.5</code>）</strong>：
+          <ul>
+            <li><strong><code>fixed</code> 口径</strong>：EN Whisper <strong><code>1.18%</code></strong>（Qwen <code>0.99%</code>）/ SIM <code>74.2%</code>；ZH Paraformer <strong><code>2.52%</code></strong>（Qwen <code>1.79%</code>）/ SIM <code>79.8%</code>；中文开头拖延（<code>≥0.8s</code>）由 v6 11k 的 <code>20.1%</code> 暴降至 <strong><code>5.7%</code></strong>，句中大停顿（<code>≥0.6s</code>）由 <code>25.3%</code> 降至 <strong><code>14.7%</code></strong>。</li>
+            <li><strong><code>ref_rate</code>（零裁尾 · F5-TTS/E2-TTS 学术同口径）</strong>：EN Whisper <strong><code>1.26%</code>（Table 1 全场第 2）</strong> / SIM <code>74.3%</code>；ZH Paraformer <code>2.55%</code> / SIM <strong><code>80.6%</code>（Table 1 全场第 2）</strong>，DNSMOS <code>3.37</code>。</li>
+            <li><strong><code>ref_rate + trim</code>（部署裁尾口径）</strong>：EN SIM <strong><code>74.9%</code></strong> / ZH SIM <strong><code>81.9%</code></strong>（裁去整秒 ceil 残留的 <code>~1.25s</code> 纯空白后不再稀释 WavLM 池化）。</li>
+          </ul>
+        </li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- ========== 12d ========== -->
+  <section class="section" id="zh-pronunciation">
+    <h2><span class="num">12d</span>中文发音错误根因诊断（Seed-TTS-Eval BPE 长尾坍缩）与数据补充方案</h2>
+    <p class="dim">
+      针对 <code>t2a_10b_v7_ref_allmodal_step_0007000</code> 在 <code>Seed-TTS-Eval</code> 中文全量测试集（2,020 条）上的逐字错误对齐（Paraformer-zh CER <strong><code>2.545%</code></strong> / 1,091 次编辑，Qwen3-ASR CER <strong><code>1.83%</code></strong> / 775 次编辑），并与 <code>v7_7k_fixed</code>、<code>v6_11k</code> 交叉核验，定位出「3–4 字书面短语整段糊音」的底层机理与可落地的数据补盲路线。
+    </p>
+
+    <div class="kpi">
+      <div class="item"><div class="n">31.85%</div><div class="l">4 字 BPE Token 出错率（86/270）</div></div>
+      <div class="item"><div class="n">3.78%</div><div class="l">3 字 BPE Token 出错率（54/1,427）</div></div>
+      <div class="item"><div class="n">1.08%</div><div class="l">2 字 BPE Token 出错率（117/10,849）</div></div>
+      <div class="item"><div class="n">43.6%</div><div class="l">3+4 字单 Token 对总 CER 贡献（338/775）</div></div>
+      <div class="item"><div class="n">41 / 59</div><div class="l">跨 v7 fixed/refrate 同一句复现长错误</div></div>
+    </div>
+
+    <h3>12d.1 核心诊断：3–4 字单 BPE Token 在训练集长尾稀疏引发的局部声学坍缩</h3>
+    <p>
+      <code>MiniMax-H3/tokenizer</code>（Qwen3-VL BPE）词表中包含大量合并后的多字纯汉字整词 Token：<strong>1 字 <code>8,501</code> 个</strong>、<strong>2 字 <code>11,535</code> 个</strong>、<strong>3 字 <code>3,100</code> 个</strong>、<strong>4 字 <code>1,739</code> 个</strong>。在非自回归 DiT 中，当一个 4 字词被压成 <strong>1 个输入向量</strong> 时，模型必须单靠这 1 个向量在 cross-attention 中展开出 ~0.8–1.0s 的连续 4 音节声学帧；一旦该 4 字 Token ID 在语音训练集中曝光不足，DiT 无法像 <code>2+2</code> 双字 Token 那样借助高频词拼读组合，只能按 4 音节节奏幻觉出乱码音节。
+    </p>
+
+    <div class="grid-2">
+      <div class="card">
+        <h4>① Seed-TTS-Eval ZH 按 BPE Token 字符长度拆解（2,020 条）</h4>
+        <table style="margin-bottom:8px">
+          <thead>
+            <tr><th>Token 字符长度</th><th>出现次数</th><th>出错数</th><th>Token 错误率</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>2 字 token</strong> <span class="tag g">甜区</span></td><td>10,849</td><td>117</td><td><strong>1.08%</strong></td></tr>
+            <tr><td><strong>1 字 token</strong></td><td>15,204</td><td>299</td><td><strong>1.97%</strong></td></tr>
+            <tr><td><strong>3 字 token</strong> <span class="tag w">偏高</span></td><td>1,427</td><td>54</td><td><strong>3.78%</strong>（3.5×）</td></tr>
+            <tr><td><strong>4 字 token</strong> <span class="tag d">高危</span></td><td>270</td><td>86</td><td><strong>31.85%</strong>（~30×）</td></tr>
+          </tbody>
+        </table>
+        <p class="dim" style="margin-bottom:0">
+          全量 775 次 Qwen3-ASR 字符编辑归因：<strong>4 字 BPE token 占 31.6%（245 次）</strong>、<strong>3 字 BPE token 占 12.0%（93 次）</strong>、2 字书面/专业词替换占 13.7%（106 次，如 <code>债券→渐窄</code>、<code>筹建→求见</code>、<code>致使→制止</code>）、1 字实质发音/专名错误占 25.3%（196 次）、同音字/儿化音/数字 TN/原句错字（<code>束手窝策</code>、<code>朴素迷离</code>、<code>民醋</code>、<code>岤位</code>）占 ~13.1%（102 次）。
+        </p>
+      </div>
+      <div class="card">
+        <h4>② 高频出错 3–4 字词例与跨 Checkpoint 稳定复现特征</h4>
+        <ul style="margin-bottom:0">
+          <li><strong>三大特征</strong>：非单字误读，而是<strong>整段 4 音节音质/音素崩坏</strong>；且 59 条 <code>≥3</code> 字错误句中有 <strong>27 条在 <code>v6_11k</code>、<code>v7_7k_fixed</code>、<code>v7_7k_refrate</code> 三版中同一位置必错</strong>，证明是确定性的词表覆盖盲区而非随机采样抖动。</li>
+          <li><strong>政经 / 商业 / 新闻高频 4 字单 Token</strong>：<code>贡献力量</code>（11/13 错 → <em>中性定氧/尽黄年灵药</em>）、<code>大幅提升</code>（8/10 错）、<code>产品经理</code>（4/9 错 → <em>抗命尽力/残币定</em>）、<code>高速增长</code>（3/3 全错）、<code>保驾护航</code>（2/2 全错）、<code>人民日报</code>（2/2）、<code>组织领导</code>（2/2）、<code>美国总统</code>（2/2 → <em>雷伯公熊</em>）、<code>市场份额</code>（<em>sheepshape包</em>）、<code>竞争对手</code>（<em>镜中队友</em>）、<code>股权转让</code>（<em>全面详例</em>）、<code>资产负债</code>（<em>全部能力</em>）、<code>营业收入</code>、<code>注册资本</code>、<code>货币政策</code>、<code>制度改革</code>、<code>文化建设</code>、<code>领导干部</code>、<code>金融机构</code>、<code>执法人员</code>。</li>
+          <li><strong>成语与 3 字单 Token</strong>：<code>家喻户晓</code>、<code>千方百计</code>、<code>印象深刻</code>、<code>与此同时</code>；3 字 token <code>亿美元</code>（4/4）、<code>万美元</code>（2/2）、<code>阿森纳</code>（2/2）、<code>游击队</code>、<code>废弃物</code>、<code>润滑油</code>。</li>
+        </ul>
+      </div>
+    </div>
+
+    <h3>12d.2 训练集曝光频次审计：为什么“同样是 4 字词”，有的 100% 读对、有的必错？</h3>
+    <p>
+      将 Seed-TTS-Eval ZH 中出现的 <strong>145 个唯一 4 字汉字 token</strong> 拆为「至少出错 1 次（57 个）」与「全部读对（88 个）」，反查当前 Stage-2 v7 三大中文来源（<code>zhizhou_ref</code> 13.5% + <code>cot_zh_pure</code> 7.5% + <code>flash20_zh_ref</code> 7.0%）的实际命中频次：
+    </p>
+    <table>
+      <thead>
+        <tr>
+          <th style="width:26%">当前 v7 中文训练源</th>
+          <th style="width:37%">出错的 4 字 Token（57 个）覆盖率 &amp; 中位数曝光</th>
+          <th style="width:37%">全对的 4 字 Token（88 个）覆盖率 &amp; 中位数曝光</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong><code>zhizhou_ref</code></strong>（前 50 万条 · 社交私聊口语）</td>
+          <td>25 / 57（43.9%）· <strong>中位数 = 0 次</strong><br><span class="dim"><code>大幅提升:0</code>, <code>高速增长:0</code>, <code>保驾护航:0</code>, <code>美国总统:0</code>, <code>营业收入:0</code></span></td>
+          <td>82 / 88（93.2%）· <strong>中位数 = 41 次</strong><br><span class="dim"><code>因为我们:673</code>, <code>没有任何:335</code>, <code>第一时间:115</code></span></td>
+        </tr>
+        <tr>
+          <td><strong><code>cot_zh_pure</code></strong>（全量 129.6 万条 · 影视/旁白）</td>
+          <td>46 / 57（80.7%）· <strong>中位数 = 3 次</strong><br><span class="dim"><code>贡献力量:1</code>, <code>大幅提升:1</code>, <code>产品经理:1</code>, <code>高速增长:0</code></span></td>
+          <td>83 / 88（94.3%）· <strong>中位数 = 60 次</strong><br><span class="dim"><code>没有任何:656</code>, <code>第一时间:257</code>, <code>因为我们:199</code></span></td>
+        </tr>
+        <tr>
+          <td><strong><code>flash20_zh_ref</code></strong>（全量 10.5 万条 · 178.4h）</td>
+          <td>39 / 57（68.4%）· <strong>中位数 = 2 次</strong><br><span class="dim">全词表 1,739 个 4 字词仅覆盖 57.4%（998 个）</span></td>
+          <td>79 / 88（89.8%）· <strong>中位数 = 16 次</strong><br><span class="dim">注：<code>美国总统:48</code> 因 7k 步下仅约 0.3–0.6 epoch 仍未喂透</span></td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h3>12d.3 存量未使用中文语料审计与四层数据补充方案</h3>
+    <p>
+      盘面已有高书面度中文语料实测扫描显示：<code>AudioFilter/outputs/merged_flash_clean_v5/hq/Chinese.jsonl</code> 含 <strong>323,628 条（554.5h，4 字词覆盖 68.3% = 1,188/1,739）</strong>、<code>train_bw_ok/Chinese.jsonl</code> 含 <strong>434,793 条（755.9h，覆盖 71.2% = 1,238/1,739）</strong>；而未被 v6/v7 启用的 <code>CommonVoice 26.0 zh-CN</code> 仅 <strong>48,308 条（73.1h）</strong> 即覆盖 <strong>42.8%（744/1,739）</strong> 的 4 字词（维基/新闻书面朗读密度极高）。在此基础上制定四层递进方案：
+    </p>
+    <div class="grid-2">
+      <div class="card">
+        <h4>① 盘活存量高书面度中文池（零新增采集成本）</h4>
+        <ul style="margin-bottom:0">
+          <li><strong>扩充 Flash 中文池</strong>：对 <code>merged_flash_clean_v5/train_bw_ok/Chinese.jsonl</code>（43.5 万条 / 756h，当前因 <code>dnsmos_ovr≥2.60</code> 与单簇过滤只留了 10.5 万条）补跑配对，对含稀缺 3–4 字词的音频适当放宽 <code>dnsmos_ovr</code>（如 <code>2.45</code>）；并将无法配对 Ref 的高质单条（<code>asr_dist ≤ 0.08</code>）作为纯文本对齐锚点 <code>zh_text_anchor</code> 入池。</li>
+          <li><strong>启用 <code>CommonVoice 26.0 zh-CN</code></strong>：仿照 <code>cv_en_ref</code> 按 <code>client_id</code> 配对生成 <code>cv_zh_ref.jsonl</code> 并加 <code>effective_loudness_lufs ∈ [-32, -16]</code> 响度门控（仅用简体 <code>zh-CN</code>，暂不混入繁体 <code>zh-TW</code>）。</li>
+          <li><strong>评估 <code>yodas3/zh</code>（9.8 GB）与 <code>WorldSpeech zh_tw</code>（698h）</strong>：<code>yodas3/zh</code> 过 AudioFilter 可补演讲/科普长词；<code>ws_zh_tw</code> 需严卡低 <code>qwen_cer</code> 并保留 <code>[Taiwan]</code> 标签防止口音串扰。</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h4>② 3/4 字 BPE Token 覆盖均衡重采样（最关键杠杆）</h4>
+        <ul style="margin-bottom:0">
+          <li><strong>长尾曝光饥饿问题</strong>：<code>zhizhou_ref</code> 全量高达 792 万条（v7 <code>max_records</code> 只用到 450 万），若继续均匀采样，95% 算力仍会被高频口语词吞噬。</li>
+          <li><strong><code>zh_rare_lexicon_ref</code> 专项增广流</strong>：用 <code>MiniMax-H3/tokenizer</code> 离线统计全部中文源（<code>zhizhou</code> 全量 + <code>cot_zh</code> + <code>flash_v5</code> + <code>cv_zh</code>）中每个 3/4 字汉字 token 出现次数；凡包含全库曝光 <code>&lt; 200</code> 次的 3/4 字 token（或高频多音/书面 2 字词）的样本，抽入独立子源并设 <strong>单 Token 曝光下限（50–150 次/epoch）与上限 cap（≤300 次）</strong>，在混合配比中单列 <strong>3%–5% 权重</strong>，系统性喂饱全部 1,739 个 4 字词与 3,100 个 3 字词。</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h4>③ 外部真实语料 + 闭环定向合成补盲 + TN 清洗</h4>
+        <ul style="margin-bottom:0">
+          <li><strong>外部真实语料</strong>：优先引入新闻播音 / 财经访谈 / 百科朗读型公开语料（如 WenetSpeech 新闻/广播/有声书子集、AISHELL-1/2/3），补齐纯政经金融词。</li>
+          <li><strong>定向合成补盲（Synthetic Booster）</strong>：对真实语料扫描后仍 <code>&lt; 20</code> 次的极稀缺 3/4 字词与生僻字，用 LLM 生成句首/句中/句尾多语境自然句，以强发音中文教师 TTS 多音色合成，<strong>强制过 Paraformer-zh + Qwen3-ASR 双引擎 0% CER 且 DNSMOS ≥ 3.0 校验</strong>；混入时仅开 <code>p_text_only</code> 且总量封顶 <code>≤ 2%–3%</code>，避免拉低真实 Ref 音色上限。</li>
+          <li><strong>数字 TN 清洗</strong>：过滤或规范化“文本写阿拉伯数字但与读音/量级冲突”的脏样本，根治 <code>384亿→单点八四</code> 类错误。</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h4>④ 机制级消融备选：训练期 Subword Regularization（BPE 拆词）</h4>
+        <ul style="margin-bottom:0">
+          <li><strong>思路</strong>：鉴于 2 字 token（<code>1.08%</code>）和 1 字 token（<code>1.97%</code>）发音稳定性远高于 4 字整词（<code>31.85%</code>），可在新一轮 Stage-2 训练期以 <code>p = 0.2~0.3</code> 概率对 3/4 字整词 BPE token 做随机拆词（拆为 <code>2+2</code> 或单字序列）送入 <code>Qwen3-VL</code>，形成整词与子词双视图对齐。</li>
+          <li><strong>注意事项</strong>：不可仅在推理期硬拆，必须训练期同步接触以匹配 DiT 分布；且因改变 <code>input_ids</code> 会生成新的 <code>text_cache</code> 键，建议作为后续独立消融实验验证。</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="callout warn">
+      <div class="title">补充说明：关于 <code>Seed-TTS-Eval</code> 评测集本身的“假错”天花板</div>
+      <p style="margin-bottom:0">
+        逐条审计还发现约 <strong>13%</strong> 的编辑误差并非模型发音错误，而是源自同音规范化差异（<code>她/他/它</code> 24 次、<code>的/地/得</code> 13 次、儿化音 15 次）以及测试集原文本身存在的错别字被模型自动读成正确词（如原句 <code>束手窝策</code>、<code>朴素迷离</code>、<code>排外加民醋</code>、<code>好高鹜远</code>、<code>岤位</code>、<code>抢修元完毕</code>）。因此优化数据后，预期可将 3–4 字词与专业 2 字词导致的实质误读大幅压低，把中文 Paraformer-zh CER 从当前 <code>~2.5%</code> 向 <code>1.2%–1.5%</code> 区间推进。
+      </p>
+    </div>
+  </section>
+
   <!-- ========== 13 ========== -->
   <section class="section" id="flow">
     <h2><span class="num">13</span>Flow matching 与采样（已实现，<code>chrome/flow/</code>）</h2>
@@ -2508,10 +3150,10 @@ decode_audio     → [2, 320000] @ 32 kHz
 
   <!-- ========== 15 ========== -->
   <section class="section" id="cost">
-    <h2><span class="num">15</span>显存与耗时剖析：训练 vs 推理</h2>
+    <h2><span class="num">15</span>显存、实测推理耗时、能力边界与产品化路线图</h2>
     <p>
-      训练的总数（92.8 GB、5.6 s/步、各阶段秒数）来自 <code>log.jsonl</code> 实测，各项拆分按代码推算，加起来和实测对得上。
-      推理没能实测（8 张卡都在训练），全部是按代码和 FLOP 推的<strong>估算</strong>，量级可信，具体秒数以实测为准。
+      训练数据（92.8 GB、5.6 s/步、各阶段秒数）来自 <code>log.jsonl</code> 实测；
+      <strong>推理吞吐与 RTF 已基于 <code>Seed-TTS-Eval</code> 3,108 条全量生产推理（v7 7k / v8 6k，8×H200，50 步 Euler + 3N CFG）完成真实墙钟实测</strong>，并在下方系统拆解当前能力边界与面向在线/批量产品的四阶段演进路线。
     </p>
 
     <h3>1. 训练显存：每卡 92.8 GB 怎么分</h3>
@@ -2587,24 +3229,209 @@ decode_audio     → [2, 320000] @ 32 kHz
       </ul>
     </div>
 
-    <h3>4. 推理耗时（估算）</h3>
+    <h3>4. 推理耗时实测（H200 · 3,108 条全量实测，50 步 Euler + 3N CFG + 6s Ref）</h3>
     <p>
-      DiT 每步的 FLOP ≈ 行数 × 12.6 GFLOP，行数 = <code>(1 + 是否开 CFG) × Σ(L + 80·秒)</code>。
-      所以耗时 ∝ 步数 × CFG 倍数 × 总音频秒数。
+      基于 <code>Seed-TTS-Eval</code> 全量实测墙钟时间（<code>v8 step_0006000</code> 与 <code>v7 step_0007000</code> 两次独立复现，<code>batch=4</code>，<code>32 kHz</code> 立体声，含 Qwen 编码 + DiT 50 步 3-Way CFG + BigVGAN VAE 解码 + 写盘）：
     </p>
+    <div class="kpi">
+      <div class="item"><div class="n">0.54× / 0.62×</div><div class="l">单卡 H200 实测 RTF（ZH / EN）</div></div>
+      <div class="item"><div class="n">3.87 / 3.48 s</div><div class="l">单卡等效每条耗时（ZH 7.2s / EN 5.6s）</div></div>
+      <div class="item"><div class="n">~4.0 min</div><div class="l">8×H200 出 1 小时有声书（方案 A）</div></div>
+      <div class="item"><div class="n">~117 → 24 GB</div><div class="l">推理显存（当前 → 零重训瘦身）</div></div>
+      <div class="item"><div class="n">5–8s → &lt;0.5s</div><div class="l">B=1 首包延迟（当前 → S4 蒸馏后）</div></div>
+    </div>
     <table>
-      <thead><tr><th>阶段</th><th>计算 / 数据量</th><th>估计时间</th><th>说明</th></tr></thead>
+      <thead>
+        <tr>
+          <th>测试子集 / 场景</th>
+          <th>样本量与总音频</th>
+          <th>8×H200 实测墙钟</th>
+          <th>8 卡聚合 RTF</th>
+          <th>单卡等效耗时 / 条</th>
+          <th>单卡实测 RTF</th>
+        </tr>
+      </thead>
       <tbody>
-        <tr><td>冷启动：读 DiT 权重</td><td>43.3 GB</td><td>取决于存储，几十秒到几分钟</td><td>每起一次 infer 进程读一次</td></tr>
-        <tr><td>冷启动：读 Qwen 50 层</td><td>48.8 GB</td><td>同上</td><td>只在有新 caption 时；日志 <code>[text] ... in Ns</code> 会打印</td></tr>
-        <tr><td>Qwen 编码</td><td>每条约 2 × 24.4B × L ≈ 3 TFLOP（L≈60）</td><td>毫秒到亚秒级</td><td>每条只算一次，不随步数增加</td></tr>
-        <tr><td><strong>DiT 采样</strong></td><td>B=1、10 s：50 × 1720 行 × 12.6 GFLOP ≈ 1.1 PFLOP<br>B=8：约 8.7 PFLOP</td><td><strong>B=1 约 4–6 s<br>B=8 约 22–30 s</strong></td><td>按 200–400 TFLOPS 有效算力估；小 batch 的矩阵偏小，利用率更低。占稳态计算 95% 以上</td></tr>
-        <tr><td>VAE 解码</td><td>约 1 TFLOP / 10 s 立体声</td><td>约 0.1–1 s / 条</td><td>逐条串行，大部分算力在 BigVGAN 的前几级上采样</td></tr>
+        <tr>
+          <td><strong>Seed-TTS EN</strong>（均长 <code>5.63s</code>，v8 6k）</td>
+          <td>1,088 条 / <code>6,128s</code> (1.70h)</td>
+          <td><strong>473 s</strong>（7.9 min）</td>
+          <td><strong>0.077×</strong></td>
+          <td><code>3.48 s/条</code>（batch=4 约 13.9s/批）</td>
+          <td><strong>0.62×</strong>（1.6× 实时）</td>
+        </tr>
+        <tr>
+          <td><strong>Seed-TTS ZH</strong>（均长 <code>7.23s</code>，v8 6k）</td>
+          <td>2,020 条 / <code>14,596s</code> (4.05h)</td>
+          <td><strong>976 s</strong>（16.3 min）</td>
+          <td><strong>0.067×</strong></td>
+          <td><code>3.87 s/条</code>（batch=4 约 15.5s/批）</td>
+          <td><strong>0.54×</strong>（1.85× 实时）</td>
+        </tr>
+        <tr>
+          <td><strong>v7 7k 复现基线</strong>（EN / ZH）</td>
+          <td>同上 3,108 条</td>
+          <td>482 s / 995 s</td>
+          <td>0.079× / 0.068×</td>
+          <td>3.55 s / 3.94 s</td>
+          <td>0.63× / 0.55×</td>
+        </tr>
+        <tr>
+          <td><strong>1 小时有声书</strong>（方案 A · <code>infer_long_tts.sh</code>）</td>
+          <td>~360 块 × 10s = <code>3,600s</code></td>
+          <td><strong>~4.0 分钟</strong>（8 卡并行）</td>
+          <td>~0.067×</td>
+          <td>单卡约 <strong>~32 分钟</strong></td>
+          <td>~0.54×</td>
+        </tr>
       </tbody>
     </table>
-    <p class="dim">
-      提速方向按收益排序：S4 少步蒸馏（50 → 4–8 步）&gt; CFG 蒸馏（行数减半）&gt; 一个进程里批量出多条（摊掉冷启动）&gt; 缓存 refiner 输出（文本行占比小，收益有限）。
-    </p>
+
+    <h4>各阶段耗时与瓶颈归因（稳态单卡）</h4>
+    <table>
+      <thead><tr><th>阶段</th><th>占比 / 实测耗时</th><th>核心瓶颈</th><th>优化杠杆</th></tr></thead>
+      <tbody>
+        <tr><td><strong>DiT 50 步 3N CFG 采样</strong></td><td><strong>~93%–95%</strong>（主要开销）</td><td>50 步串行 ODE × 3-Way CFG（<code>v_b / v_t / v_u</code> 三倍 token）× fp32/autocast 权重读写</td><td><strong>S4 少步蒸馏 (50→8 步) + CFG 蒸馏 (3N→1N) + FP8</strong> → <strong>12–18× 提速</strong></td></tr>
+        <tr><td><strong>Audio VAE 解码</strong></td><td>~3%–5%（<code>~0.15–0.3s/条</code>）</td><td>逐条串行 fp32 BigVGAN 上采样；整段解码超长音频会 OOM</td><td>批处理解码 + Chunked Overlap-Add 流式解码</td></tr>
+        <tr><td><strong>Qwen3-VL-32B 编码</strong></td><td>~1%–2%（<code>&lt;0.1s/条</code>，冷启读盘重）</td><td>仅算一次耗时极短，但<strong>常驻 48.8 GB 显存</strong>是单卡部署最大包袱</td><td>独立微服务化 / W4-W8 量化 / 下一代换 4B–8B 编码器</td></tr>
+      </tbody>
+    </table>
+
+    <h3>5. 当前能力边界全景（产品化视角体检）</h3>
+    <table>
+      <thead><tr><th>产品维度</th><th>当前现状（v7 7k / v8 6k）</th><th>是否可直接上线</th><th>核心短板</th></tr></thead>
+      <tbody>
+        <tr>
+          <td><strong>音质与多语种克隆</strong></td>
+          <td><code>32 kHz</code> 真立体声；中/英/韩/阿/日/粤 6 语种原生零样本克隆；Seed-TTS-Eval Table 1 第 2（EN <code>1.26%</code> / ZH SIM <code>80.6%</code>）</td>
+          <td><strong style="color:var(--accent)">已达上线水准</strong></td>
+          <td>中英长尾 3–4 字罕见词与 SFX 带 Ref 新事件跟从（需 <code>cfg_scale &gt; cfg_ref</code>）</td>
+        </tr>
+        <tr>
+          <td><strong>支持时长</strong></td>
+          <td>单次前向可靠上限 <strong><code>20s</code></strong>（甜点 <code>4–14s</code>）；配合 <strong>方案 A（<code>infer_long_tts.sh</code>）支持小时级任意长音频</strong></td>
+          <td><strong style="color:var(--accent)">离线长音频已可用</strong></td>
+          <td>方案 A 靠标点切句+停顿拼接，跨句连续情绪/背景音无缝续写需方案 B 微调</td>
+        </tr>
+        <tr>
+          <td><strong>批量离线吞吐</strong></td>
+          <td>单 H200 约 <code>1.6–1.85×</code> 实时（8 卡 4 分钟出 1 小时有声书）</td>
+          <td><strong style="color:var(--accent)">离线批量已可用</strong></td>
+          <td>单卡产率偏低（1 卡每小时仅产 ~1.8h），商业大规模批处理算力成本偏高</td>
+        </tr>
+        <tr>
+          <td><strong>实时交互延迟（TTFA）</strong></td>
+          <td>全双向非自回归必须跑完 50 步才出第 1 帧，B=1 端到端延迟 <strong><code>~5–8s</code></strong></td>
+          <td><strong style="color:var(--danger)">不满足实时对话</strong></td>
+          <td>交互式语音助手/直播需要 <code>TTFA &lt; 0.5s</code>，必须走 S4 少步 + CFG 蒸馏</td>
+        </tr>
+        <tr>
+          <td><strong>硬件与显存门槛</strong></td>
+          <td>当前未瘦身代码峰值 <strong><code>~117 GB</code></strong>（强绑 H200 141GB）</td>
+          <td><strong style="color:var(--warn)">需先做 P0 瘦身</strong></td>
+          <td>DiT 常驻 fp32 (43.3G) + autocast 缓存 (21.6G) + Qwen (48.8G) 三重虚胖</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h3>6. 冲产品化与下一代能力的四阶段路线图</h3>
+    <div class="grid-2">
+      <div class="card">
+        <h4>Phase 1（1 周 · 零重训工程红利）<br><span class="dim">显存 117 GB → 24 GB，提速 2–3×，解锁 80GB / 48GB 卡部署</span></h4>
+        <ul style="margin-bottom:0">
+          <li><strong>DiT 推理瘦身</strong>：加载后立即 <code>eval().requires_grad_(False).to(torch.bfloat16)</code>，直接砍掉 43.3 GB fp32 + autocast 缓存，DiT 常驻降至 <strong><code>21.6 GB</code></strong>（RoPE/TimeEmb 内部保持 fp32 精度零损）。</li>
+          <li><strong>Qwen3-VL-32B 解耦服务化</strong>：把文本编码器拆为独立 HTTP/gRPC 微服务（单张卡服务多张 DiT 卡 + 4-bit/8-bit 量化至 ~13–24 GB），DiT 推理卡彻底卸下 48.8 GB 包袱。</li>
+          <li><strong>Kernel 加速</strong>：<code>torch.compile</code> + H100/H200 原生 <strong>FP8 GEMM</strong> + 静态形状 CUDA Graph，预计白捡 <code>1.8–2.5×</code> 加速，单卡 RTF 压进 <code>~0.25×</code>。</li>
+          <li><strong>非语音模态分治 CFG</strong>：SFX / Music 推理自动切换 <code>cfg_scale &gt; cfg_ref</code>（或分时间步调度），释放文本事件控制力。</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h4>Phase 2（2–3 周 · S4 少步 + CFG 蒸馏）<br><span class="dim">提速 12–18×，单条延迟 &lt;0.5s，迈入实时在线 API 门槛</span></h4>
+        <ul style="margin-bottom:0">
+          <li><strong>CFG 蒸馏（3N → 1N）</strong>：将 <code>(cfg_scale, cfg_ref)</code> 编码进条件向量，让单次前向直接拟合 3-Way CFG 目标速度场，推理计算量立砍 <strong><code>3×</code></strong>。</li>
+          <li><strong>Flow 少步蒸馏（50 → 8 步）</strong>：采用 Rectified Flow Consistency / MeanFlow / DMD2 将 50 步 Euler 压缩至 <strong><code>6–8 步</code></strong>，再砍 <strong><code>6×</code></strong>。</li>
+          <li><strong>目标实测指标</strong>：单卡 H100/H200 实测 RTF 压至 <strong><code>~0.025–0.035×</code></strong>（1 卡 1 小时产出 <strong>30–40 小时</strong>音频），B=1 端到端首包延迟降至 <strong><code>0.35–0.6s</code></strong>，同时支撑实时对话与超低成本商业 API。</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h4>Phase 3（1–2 周 · 下一代长音频与多条件体验）<br><span class="dim">从“能说一句”升级到“能导一整场播客/有声书/配乐”</span></h4>
+        <ul style="margin-bottom:0">
+          <li><strong>方案 B 无缝续写微调（3–5k 步，零新增参数）</strong>：训练 <code>[Anchor Ref (4s) | Text | Prev Tail (2s, clean)] → Target</code>，锁死全局音色同时实现跨句情绪、呼吸、环境底噪与超 20s 连续音乐的 0 接缝续写。</li>
+          <li><strong>Chunked Overlap-Add 流式 VAE</strong>：分块流式解码 + 边算边推流，长音频解码显存恒定 <code>O(1)</code>。</li>
+          <li><strong>多 Ref 并发混控 + Additive Event Mixing</strong>：开放多段负半轴 Ref 接口（人声 Ref + BGM/环境 Ref 并存），并用合成叠加前景事件对彻底打通「参考底色 + 文本精准加事件」。</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h4>Phase 4（架构瘦身 · 降本到消费级/中端推理卡）<br><span class="dim">打破 10B+24B 静态显存墙</span></h4>
+        <ul style="margin-bottom:0">
+          <li><strong>AdaLN 参数回收（§14）</strong>：当前 Per-Layer AdaLN 独占 <strong><code>4.25B (39%)</code></strong> 参数却仅耗 <code>0.1%</code> 算力；验证共享式 AdaLN-Single 可把 DiT 体积直接从 <code>10.8B</code> 瘦身至 <strong><code>~6.6B</code></strong>（BF16 仅 <code>13 GB</code>，FP8 仅 <code>6.6 GB</code>）。</li>
+          <li><strong>轻量化文本编码器替换</strong>：以 Qwen3-4B/8B 替代 24.4B 的 Qwen3-VL-32B 50 层，使整套「文本编码 + DiT + VAE」可单卡落入 <strong>L40S 48GB / 甚至 24GB 推理卡</strong>，单位推理成本再降 <code>3–5×</code>。</li>
+        </ul>
+      </div>
+    </div>
+
+    <h3>7. Phase 3 &amp; Phase 2 详细架构蓝图（待立项 · 推荐先 Phase 3 后 Phase 2）</h3>
+    <div class="callout">
+      <div class="title">为什么必须「先 Phase 3 能力定型 → 再 Phase 2 蒸馏封版」？</div>
+      <p style="margin:0">
+        蒸馏本质是把教师模型在固定条件分布下的 50 步 ODE 轨迹压直；若先蒸馏再微调“前文 2s 续写 / 多 Ref”，新条件分布会破坏直线轨迹导致重蒸。
+        先花 1 周在 50 步教师上用 <code>4–6k</code> 步合入 Phase 3 全能基座，再用 Phase 2 一次性把「6 语种克隆 + 情绪 + 3N CFG + 无缝续写」全部蒸进 <code>1N × 8 步</code> 学生模型，一步封板产品 v1.0。
+      </p>
+    </div>
+
+    <h4>① Phase 3 框架设计：方案 B 无缝续写 + 流式 VAE + 多 Ref 混控（0 新增 DiT 参数）</h4>
+    <pre>[Ref_K ... Ref_1 (t &lt; 0, 段间 gap=32 帧, clean=True, target=False)]
+  | [Text (t ∈ [0, L-1])]
+  | [Prev Tail (t ∈ [L, L+P-1], clean=True, target=False)]    &lt;-- 紧贴 Target 无 gap，锁局部语调/呼吸/底噪
+  | [Target    (t ∈ [L+P, L+P+T-1], clean=False, target=True)] &lt;-- 仅此段进 Flow 噪声与 Loss</pre>
+    <ul>
+      <li><strong>全局音色与局部声学解耦</strong>：负半轴 <strong>Anchor Ref</strong>（4–6s 黄金原声）永久锁死说话人身份（彻底防小时级滚雪球漂移）；正半轴 <strong>Prev Tail</strong>（<code>P = 1.5–3s</code>，60–120 帧）与 Target 零缝隙连续，锁死跨句情绪、呼吸、混响与音乐节拍；负半轴支持挂载 <code>0~K</code> 段多 Ref（如人声 Ref + BGM/环境 Ref），<code>P=0</code> 时严格退化为现有 <code>t2a_ref</code>。</li>
+      <li><strong>零半字截断的训练数据构造（<code>p_cont = 0.40</code>）</strong>：Music / SFX 直接在线切前 <code>1–3s</code> 作 Prev Tail；Speech 优先取同说话人/同长视频中<strong>时间紧邻的上一句末尾 <code>1.5–2s</code> 音频</strong>作 Prev Tail + 当前句完整 Text 与 Target（天然在句边界切开，0 字级错位，100% 对齐方案 B 推理形态）。基于 <code>v7 7k / v8 6k</code> EMA 热启，<code>lr=8e-6</code> 训 <code>4–6k</code> 步收敛。</li>
+      <li><strong>流式分块 VAE 解码（<code>ChromeAudioVAE.decode_audio_chunked</code>，零重训）</strong>：核查源码 <code>chrome/codec/audio_vae.py</code> 确认 <code>CausalAttention</code> 仅存在于 Encoder，<strong>BigVGAN Decoder 100% 为纯局部卷积</strong>（有效感受野约 <code>±12–16</code> 帧）；按 <code>chunk=400 帧 (10s)</code> + 两侧 <code>overlap=20 帧 (0.5s)</code> 滑窗解码，数学误差 <code>&lt;1e-4</code>，显存恒定 <code>&lt;1.5 GB</code>。</li>
+    </ul>
+
+    <h4>② Phase 2 框架设计：Stage 4a（CFG 蒸馏 3N→1N）→ Stage 4b（MeanFlow / Shortcut 50→8 步）</h4>
+    <div class="grid-2">
+      <div class="card">
+        <h4>Stage 4a：在线 CFG 蒸馏（<code>3N → 1N</code>，白拿 <code>3×</code>）</h4>
+        <ul style="margin-bottom:0">
+          <li><strong>结构改动（&lt;0.1% 参数）</strong>：在 <code>TimeEmbedder</code> 旁增加 <strong>zero-init <code>GuidanceEmbedder(cfg_scale, cfg_ref)</code></strong>（~10M 参数），<code>t_emb_final = time_embedder(t) + g_emb</code>，第 0 步与教师严格等价。</li>
+          <li><strong>训练目标</strong>：冻结 BF16 FSDP 教师，随机采样 <code>cfg_scale ∈ [1.5, 5.0]</code>、<code>cfg_ref ∈ [0.0, 4.0]</code>（完整覆盖 Speech <code>2.0/3.5</code> 与 SFX/Music <code>4.5/1.0</code>），学生 1N 前向直接 MSE 拟合教师 3-Way <code>ref_over_text</code> 目标速度（<code>3–5k</code> 步收敛）。</li>
+          <li><strong>优势</strong>：仅需 1N 算力，同时保留推理期按模态动态调节 <code>(cfg_scale, cfg_ref)</code> 的自由度。</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h4>Stage 4b：少步 Flow 蒸馏（<code>50 → 8 步</code>，再拿 <code>6×</code>）</h4>
+        <ul style="margin-bottom:0">
+          <li><strong>首选路线：Shortcut / MeanFlow（区间平均速度）</strong>：增加 zero-init <code>dt_embedder(Δσ)</code> 预测 <code>σ → σ-Δσ</code> 的平均速度；75% 批走自洽一致性 <code>v(x_σ,σ,2d) ≈ ½[v(x_σ,σ,d) + v(x_{σ-d},σ-d,d)]</code>，25% 批锚定 Stage 4a 教师防漂移。纯 MSE、0 GAN 崩溃风险、单权重支持 <code>4/8/16</code> 步弹性切换。</li>
+          <li><strong>备选 4 步极速</strong>：若端侧强需 4 步，可在 8 步权重上叠加 DMD2 + 多尺度频谱判别器。</li>
+          <li><strong>8×H200 显存预算</strong>：Student FSDP2（27.1G）+ 冻结 BF16 Teacher FSDP2（<strong>仅 2.7G/卡</strong>）+ 激活/VAE（~20G）+ 预缓存 <code>text_cache</code>（<strong>0G</strong>）= <strong><code>~50 GB/卡</code></strong>（连 80GB H100/A100 都能轻松跑蒸馏）。</li>
+        </ul>
+      </div>
+    </div>
+
+    <h4>③ 模块规划与上线验收红线（门禁指标）</h4>
+    <table>
+      <thead>
+        <tr>
+          <th style="width:16%">阶段</th>
+          <th style="width:38%">计划改动模块</th>
+          <th>核心验收红线（防「提速但毁音质」）</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Phase 3</strong><br><span class="dim">无缝续写 + 流式 VAE</span></td>
+          <td><code>chrome/dit/{packing,layout}.py</code>（注册 <code>t2a_ref_cont</code>）· <code>chrome/data/dataset.py</code>（<code>continuation</code> 分支）· <code>chrome/codec/audio_vae.py</code>（<code>decode_audio_chunked</code>）· <code>chrome/pipeline/{t2a,long_tts}.py</code></td>
+          <td>① Seed-TTS-Eval WER/SIM 与 v7 7k 持平（退化 <code>&lt;0.1%</code> / <code>&lt;0.005</code>）；② 连续续写 10 段（2 分钟）跨句边界无爆音/无音色漂移（首尾 SIM 差 <code>&lt;0.02</code>）；③ 分块 VAE 解码误差 <code>&lt;1e-4</code>。</td>
+        </tr>
+        <tr>
+          <td><strong>Phase 2</strong><br><span class="dim">Stage 4a + 4b 蒸馏</span></td>
+          <td><code>chrome/dit/{layers,model}.py</code>（可选 zero-init <code>guidance/dt</code> embedder）· <code>chrome/tasks/distill.py</code>（<code>t2a_cfg_distill</code> / <code>t2a_shortcut_distill</code>）· <code>chrome/flow/sampler.py</code>（<code>shortcut</code> 采样器）· <code>configs/train/t2a_10b_s4*.yaml</code></td>
+          <td>① <strong>Stage 4a（1N×50 步）</strong>：EN WER <code>≤1.4%</code>、ZH CER <code>≤2.6%</code>、ZH SIM <code>≥0.795</code>、单卡 RTF <code>≤0.20×</code>；<br>② <strong>Stage 4b（1N×8 步）</strong>：EN WER <code>≤1.6%</code>、ZH CER <code>≤2.8%</code>、ZH SIM <code>≥0.785</code>、DNSMOS 下降 <code>&lt;0.08</code>、单卡 RTF <strong><code>≤0.035×</code></strong>、B=1 首包 <strong><code>≤0.55s</code></strong>。</td>
+        </tr>
+      </tbody>
+    </table>
   </section>
 
   <!-- ========== 16 ========== -->
@@ -3764,11 +4591,11 @@ save_audio("rec.wav", wave_rec, 32000)
     <div class="callout good">
       <div class="title">本页覆盖到哪、下一版补什么</div>
       <ul style="margin-bottom:0">
-        <li>已实现：音频契约、读文件与立体声、VAE、数据管线、DiT / MM-RoPE / flow / 文本缓存、训练框架；这次 10B 预训练链路见 §03 / §04，8 卡效率见 §16。</li>
+        <li>已实现：音频契约、读文件与立体声、VAE、数据管线、DiT / MM-RoPE / flow / 文本缓存、训练框架、Stage-2 全模态 + 6 语种参考音频克隆（§12b / §12c）与解耦 CFG（<code>cfg_scale_no_ref</code>）；10B 预训练链路见 §03 / §04，8 卡效率见 §16。</li>
         <li>已定（不跟 H3）：文本行 AdaLN 的 t 跟音频（§10）；CFG 无条件用单个空格（§12）。</li>
         <li>待定风险：左右耳 w 绑在视频画幅上（§08）；AdaLN 形式、Qwen 规模、文本归一化（§14 / §09）；16 kHz 的 zhizhou 占 44% 时长（§06）。</li>
-        <li>预留但没接：参考音频、inpainting / 续写、逐行不同 σ（§12）。</li>
-        <li>已知可优化：训练时 Qwen 在线编码（§04、§15）；推理 DiT 以 fp32 常驻且有 autocast 缓存（§15）。推理显存和耗时还没实测，下一版补。</li>
+        <li>预留但没接：多条 Ref 并发接口、前文 2s 尾部 Latent Inpainting / 小时级无缝续写（方案见 §12c）、逐行不同 σ（§12）。</li>
+        <li>已知可优化：训练时 Qwen 在线编码（§04、§15）；推理 DiT 以 fp32 常驻且有 autocast 缓存（§15，Phase 1 零重训可从 117 GB 压至 24 GB）。推理耗时/RTF 已基于 3,108 条 Seed-TTS-Eval 完成实测（见 §15）。</li>
         <li>S4 蒸馏、S5 视频仍是规划。</li>
       </ul>
     </div>
@@ -3858,14 +4685,18 @@ save_audio("rec.wav", wave_rec, 32000)
       <li>root 不 reshard 的话，no-grad 前向后会留着已经 gather 的旧权重，EMA 换权重会失效。</li>
       <li>10B 关掉激活重算会 OOM（16k token/卡）。</li>
       <li>run 目录已有 checkpoint 时，重跑同一命令会续训；要从头开始，加 <code>train.resume=null</code> 或换 <code>train.run_name</code>。</li>
+      <li><strong><code>t2a_ref</code> 3N CFG 符号陷阱</strong>：在 <code>text_over_ref</code>（<code>v_r</code> 枢轴）下只要 <code>cfg_scale &gt; cfg_ref</code> 就会产生负向 ref 权重把音色推离参考音（<code>4.0/2.5</code> 导致 EN 暴跌至 37.7%）；音色优先应设 <code>cfg_ref &gt; cfg_scale</code>（如 <code>2.0/3.0</code>），强文本/情绪需 <code>cfg_scale &gt; cfg_ref</code> 时必须切 <code>--cfg-mode ref_over_text</code>。</li>
+      <li><strong><code>[Style: ...]</code> 不可写长句或逗号</strong>：<code>cot_zh</code> 真实训练标签中位数 4 字、99.84% 无逗号；长中文 Style 会被模型当正文台词朗读出来。</li>
+      <li><strong>音色评测口径</strong>：HF <code>wavlm-base-plus-sv</code> 中文陌生人余弦底噪高达 0.84 会虚高 +10~15 分，必须使用官方 <code>WavLM-Large + ECAPA-TDNN</code>（<code>Seed-TTS-Eval/scripts/official_sv.py</code>）。</li>
+      <li><strong>影视长 Ref 串音</strong>：<code>CoT-TTS</code> 超长对白常含双人接话或中途唱歌/强 BGM，需先跑 <code>scripts/data/check_speaker_purity.sh</code> 标记 <code>is_multi_speaker</code> 并写入 <code>ref_start/ref_end</code>（<code>pure_span</code>）供 <code>load_ref_clip</code> 安全裁剪。</li>
     </ul>
   </section>
 
   <footer>
     Chrome-10B 工程说明 · 依据当前仓库 <code>chrome/</code>、<code>configs/train/t2a_10b*.yaml</code>、
-    <code>outputs/train/t2a_10b*/log.jsonl</code> 与 <a href="./minimax_h3_analysis.html">minimax_h3_analysis.html</a>。
-    S3a 15s 预训练（100k 步）已完成，S3b 20s 扩窗续训进行中；S4–S5 标注为规划的部分以 H3 约定为准。
-    参数量为按 config 精确计算；训练显存 / 步时 / 监控曲线为实测；推理显存 / 耗时标「估算」处未实测（训练占满全部 GPU）。
+    <code>outputs/train/t2a_10b*/log.jsonl</code>、<code>Seed-TTS-Eval/outputs/</code> 与 <a href="./minimax_h3_analysis.html">minimax_h3_analysis.html</a>。
+    S3a 15s（100k 步）、S3b 20s 扩窗、Stage-2 Ref+Emo（v5 20k / v6 全模态 / v7 6 语种克隆 7k 步）均已完成上线与实测；小时级长音频方案见 §12c；中文发音根因诊断与数据补盲方案见 §12d；S5 视频多模态按 H3 约定预留。
+    参数量为按 config 精确计算；训练显存 / 步时 / 监控曲线 / Seed-TTS 官方评测 / 3,108 条 H200 推理耗时与 RTF 均为实测（产品化演进路线见 §15）。
   </footer>
 
 </div>

@@ -27,8 +27,9 @@ from omegaconf import OmegaConf  # noqa: E402
 
 from chrome.config import load_config  # noqa: E402
 from chrome.data.index import INDEX_FILE, SourceSpec, build_source  # noqa: E402
+from chrome.paths import public_path, resolve_path  # noqa: E402
 
-DEFAULT_JSONL = Path("/mnt/data04/480634/public/0_DATA/1_AUDIO/SPEECH/WorldSpeech/jsonl_chrome")
+DEFAULT_JSONL = public_path("0_DATA/1_AUDIO/SPEECH/WorldSpeech/jsonl_chrome")
 
 
 def jsonl_source(source: dict, jsonl: Path) -> dict:
@@ -93,6 +94,7 @@ def main() -> int:
     parser.add_argument("--keep-scratch", action="store_true")
     parser.add_argument("--tolerance", type=float, default=5e-4, help="max float gap, e.g. duration rounded to 3 places")
     args = parser.parse_args()
+    args.jsonl = resolve_path(args.jsonl)
 
     cfg = load_config(ROOT / args.config, [])
     data = cfg["data"]

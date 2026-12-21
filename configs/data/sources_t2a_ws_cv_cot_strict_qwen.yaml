@@ -1,0 +1,453 @@
+# Strict-quality + Qwen3-ASR cross-verified T2A mixture (57 sources):
+# Identical to sources_t2a_ws_cv_cot_strict.yaml on all non-WorldSpeech sources (music, freesound, audioset,
+# hifitts2, zhizhou, CommonVoice 16 locales, CoT-TTS HQ zh/en, Flash20 ko/ja/ar/yue), and upgrades all 30
+# WorldSpeech locales by joining 1:1 row-aligned Qwen3-ASR sidecars (`paths.ws_qwen_sidecar_root`) via
+# Chrome-10B's native `sidecar:` mechanism (zero mutation to public `qa_sidecar/`, identical path hashes & holdout).
+#
+# WorldSpeech Qwen3-ASR calibration (evaluated against cleaned `resp` body):
+#   - Major European languages (en / fr / es / de): dual-strict purification
+#       * Keeps qa_risk_level=[clean] + strict upstream cer/snr/dnsmos + qwen_flag=[ok] + qwen_cer cap.
+#       * Drops residual truncation, empty ASR, and language leakage (e.g. English in ca_fr, non-Spanish in es_es).
+#   - Scarce languages (zh_tw / yue_hk / ja_jp / ko_kr / ar_* / ru_ru): purify + high-precision recall
+#       * Keeps acoustic floors (snr >= 5, dnsmos_ovr >= 2.3/2.5) + qa_no_fatal_markup=true + upstream cer <= 0.45.
+#       * Enforces qwen_flag=[ok] (strictly blocks yue_as_mandarin, truncation, empty ASR, lang_mismatch) + calibrated
+#         qwen_cer caps (zh_tw <= 0.18, yue_hk <= 0.25, ja_jp <= 0.22, ko_kr <= 0.20, ar <= 0.22, ru <= 0.20).
+#       * Default caption remains original `resp`; sidecars also provide `resp_qwen` for optional per-locale opt-in.
+#
+# Executable commands:
+#   # 1) Build Qwen3-ASR sidecars (AudioFilter repo, strictly read-only on public qa_sidecar)
+#   bash /mnt/data04/480634/728342682@qq.com/1_CODE/FILTER/AudioFilter/scripts/run_build_worldspeech_qwen_sidecar.sh --group chrome30
+#
+#   # 2) Build only the 30 WorldSpeech Qwen-verified indexes into outputs/data/index_s20_strict_qwen
+#   bash scripts/data/build_index.sh --config configs/train/t2a_10b_s20_ws_cv_cot_strict_qwen.yaml \
+#     data.only=[ws_ar_bh,ws_ar_iq,ws_ar_kw,ws_ar_ma,ws_zh_tw,ws_yue_hk,ws_en_au,ws_en_jm,ws_en_ke,ws_en_nz,ws_en_sl,ws_en_us,ws_en_zm,ws_ca_fr,ws_fr_ca,ws_fr_cd,ws_de_at,ws_de_li,ws_ja_jp,ws_ko_kr,ws_ru_ru,ws_es_ar,ws_es_cl,ws_es_co,ws_es_es,ws_es_mx,ws_es_pe,ws_es_pr,ws_es_py,ws_es_uy] \
+#     data.build.workers=64
+#
+#   # 3) Build full mixture index & inspect
+#   bash scripts/data/build_index.sh --config configs/train/t2a_10b_s20_ws_cv_cot_strict_qwen.yaml data.build.workers=64
+#   bash scripts/data/inspect_data.sh --config configs/train/t2a_10b_s20_ws_cv_cot_strict_qwen.yaml data.loader.language_balance.enabled=true inspect.world_size=8 inspect.grad_accum=2
+
+# ---------------------------------------------------------------- WorldSpeech anchors (Qwen3-ASR verified)
+worldspeech_base: &ws_qwen_base
+  group: ws
+  include: "*train-*.parquet"
+  blobs: ${paths.worldspeech_root}
+  sidecar: ${paths.ws_qwen_sidecar_root}
+  columns: {audio: audio, caption: resp, duration: duration}
+
+worldspeech_en_qwen: &ws_en_qwen
+  <<: *ws_qwen_base
+  keep:
+    qa_risk_level: [clean]
+    qa_no_fatal_markup: true
+    cer:
+      max: ${data.quality_strict_qwen.ws_en.cer_max}
+      allow_missing: false
+    snr:
+      min: ${data.quality_strict_qwen.ws_en.snr_min}
+      allow_missing: true
+    dnsmos_ovr:
+      min: ${data.quality_strict_qwen.ws_en.dnsmos_ovr_min}
+      allow_missing: true
+    qwen_flag: [ok]
+    qwen_cer:
+      max: ${data.quality_strict_qwen.ws_en.qwen_cer_max}
+      allow_missing: false
+
+worldspeech_fr_qwen: &ws_fr_qwen
+  <<: *ws_qwen_base
+  keep:
+    qa_risk_level: [clean]
+    qa_no_fatal_markup: true
+    cer:
+      max: ${data.quality_strict_qwen.ws_fr.cer_max}
+      allow_missing: false
+    snr:
+      min: ${data.quality_strict_qwen.ws_fr.snr_min}
+      allow_missing: true
+    dnsmos_ovr:
+      min: ${data.quality_strict_qwen.ws_fr.dnsmos_ovr_min}
+      allow_missing: true
+    qwen_flag: [ok]
+    qwen_cer:
+      max: ${data.quality_strict_qwen.ws_fr.qwen_cer_max}
+      allow_missing: false
+
+worldspeech_es_qwen: &ws_es_qwen
+  <<: *ws_qwen_base
+  keep:
+    qa_risk_level: [clean]
+    qa_no_fatal_markup: true
+    cer:
+      max: ${data.quality_strict_qwen.ws_es.cer_max}
+      allow_missing: false
+    snr:
+      min: ${data.quality_strict_qwen.ws_es.snr_min}
+      allow_missing: true
+    dnsmos_ovr:
+      min: ${data.quality_strict_qwen.ws_es.dnsmos_ovr_min}
+      allow_missing: true
+    qwen_flag: [ok]
+    qwen_cer:
+      max: ${data.quality_strict_qwen.ws_es.qwen_cer_max}
+      allow_missing: false
+
+worldspeech_de_qwen: &ws_de_qwen
+  <<: *ws_qwen_base
+  keep:
+    qa_risk_level: [clean]
+    qa_no_fatal_markup: true
+    cer:
+      max: ${data.quality_strict_qwen.ws_de.cer_max}
+      allow_missing: false
+    snr:
+      min: ${data.quality_strict_qwen.ws_de.snr_min}
+      allow_missing: true
+    dnsmos_ovr:
+      min: ${data.quality_strict_qwen.ws_de.dnsmos_ovr_min}
+      allow_missing: true
+    qwen_flag: [ok]
+    qwen_cer:
+      max: ${data.quality_strict_qwen.ws_de.qwen_cer_max}
+      allow_missing: false
+
+# Scarce languages: purify via Qwen3-ASR + recall high-SNR/DNSMOS rows previously dropped by weak upstream ASR
+worldspeech_ar_qwen: &ws_ar_qwen
+  <<: *ws_qwen_base
+  keep:
+    qa_no_fatal_markup: true
+    cer:
+      max: ${data.quality_strict_qwen.ws_ar.cer_max}
+      allow_missing: false
+    snr:
+      min: ${data.quality_strict_qwen.ws_ar.snr_min}
+      allow_missing: true
+    dnsmos_ovr:
+      min: ${data.quality_strict_qwen.ws_ar.dnsmos_ovr_min}
+      allow_missing: true
+    qwen_flag: [ok]
+    qwen_cer:
+      max: ${data.quality_strict_qwen.ws_ar.qwen_cer_max}
+      allow_missing: false
+
+worldspeech_ru_qwen: &ws_ru_qwen
+  <<: *ws_qwen_base
+  keep:
+    qa_no_fatal_markup: true
+    cer:
+      max: ${data.quality_strict_qwen.ws_ru.cer_max}
+      allow_missing: false
+    snr:
+      min: ${data.quality_strict_qwen.ws_ru.snr_min}
+      allow_missing: true
+    dnsmos_ovr:
+      min: ${data.quality_strict_qwen.ws_ru.dnsmos_ovr_min}
+      allow_missing: true
+    qwen_flag: [ok]
+    qwen_cer:
+      max: ${data.quality_strict_qwen.ws_ru.qwen_cer_max}
+      allow_missing: false
+
+worldspeech_zh_qwen: &ws_zh_qwen
+  <<: *ws_qwen_base
+  keep:
+    qa_no_fatal_markup: true
+    cer:
+      max: ${data.quality_strict_qwen.ws_zh.cer_max}
+      allow_missing: false
+    snr:
+      min: ${data.quality_strict_qwen.ws_zh.snr_min}
+      allow_missing: true
+    dnsmos_ovr:
+      min: ${data.quality_strict_qwen.ws_zh.dnsmos_ovr_min}
+      allow_missing: true
+    qwen_flag: [ok]
+    qwen_cer:
+      max: ${data.quality_strict_qwen.ws_zh.qwen_cer_max}
+      allow_missing: false
+
+worldspeech_yue_qwen: &ws_yue_qwen
+  <<: *ws_qwen_base
+  keep:
+    qa_no_fatal_markup: true
+    cer:
+      max: ${data.quality_strict_qwen.ws_yue.cer_max}
+      allow_missing: false
+    snr:
+      min: ${data.quality_strict_qwen.ws_yue.snr_min}
+      allow_missing: true
+    dnsmos_ovr:
+      min: ${data.quality_strict_qwen.ws_yue.dnsmos_ovr_min}
+      allow_missing: true
+    qwen_flag: [ok]
+    qwen_cer:
+      max: ${data.quality_strict_qwen.ws_yue.qwen_cer_max}
+      allow_missing: false
+
+worldspeech_ja_qwen: &ws_ja_qwen
+  <<: *ws_qwen_base
+  keep:
+    qa_no_fatal_markup: true
+    cer:
+      max: ${data.quality_strict_qwen.ws_ja.cer_max}
+      allow_missing: false
+    snr:
+      min: ${data.quality_strict_qwen.ws_ja.snr_min}
+      allow_missing: true
+    dnsmos_ovr:
+      min: ${data.quality_strict_qwen.ws_ja.dnsmos_ovr_min}
+      allow_missing: true
+    qwen_flag: [ok]
+    qwen_cer:
+      max: ${data.quality_strict_qwen.ws_ja.qwen_cer_max}
+      allow_missing: false
+
+worldspeech_ko_qwen: &ws_ko_qwen
+  <<: *ws_qwen_base
+  keep:
+    qa_no_fatal_markup: true
+    cer:
+      max: ${data.quality_strict_qwen.ws_ko.cer_max}
+      allow_missing: false
+    snr:
+      min: ${data.quality_strict_qwen.ws_ko.snr_min}
+      allow_missing: true
+    dnsmos_ovr:
+      min: ${data.quality_strict_qwen.ws_ko.dnsmos_ovr_min}
+      allow_missing: true
+    qwen_flag: [ok]
+    qwen_cer:
+      max: ${data.quality_strict_qwen.ws_ko.qwen_cer_max}
+      allow_missing: false
+
+commonvoice_source: &cv_strict
+  group: cv
+  columns: {caption: resp, duration: duration}
+  holdout_ppm: 2000
+  keep:
+    loudness_flag: ${data.quality_strict.cv.loudness_flag}
+    bw_flag: ${data.quality_strict.cv.bw_flag}
+
+cot_tts_source: &cot_tts_strict
+  group: cot_tts
+  columns: {caption: resp, duration: src_duration}
+  holdout_ppm: 500
+
+flash20_source: &flash20_strict
+  group: flash20
+  columns: {caption: resp, duration: duration}
+  holdout_ppm: 2000
+  keep:
+    bw_flag: ${data.quality_strict.flash20.bw_flag}
+    loudness_flag: ${data.quality_strict.flash20.loudness_flag}
+    asr_dist:
+      max: ${data.quality_strict.flash20.asr_dist_max}
+      allow_missing: false
+
+data:
+  quality_strict_qwen:
+    ws_en:  {cer_max: 0.10, snr_min: 10, dnsmos_ovr_min: 2.8, qwen_cer_max: 0.12}
+    ws_fr:  {cer_max: 0.12, snr_min: 10, dnsmos_ovr_min: 2.7, qwen_cer_max: 0.15}
+    ws_es:  {cer_max: 0.15, snr_min: 6,  dnsmos_ovr_min: 2.6, qwen_cer_max: 0.15}
+    ws_de:  {cer_max: 0.15, snr_min: 5,  dnsmos_ovr_min: 2.5, qwen_cer_max: 0.20}
+    ws_ar:  {cer_max: 0.45, snr_min: 5,  dnsmos_ovr_min: 2.5, qwen_cer_max: 0.22}
+    ws_ru:  {cer_max: 0.45, snr_min: 5,  dnsmos_ovr_min: 2.5, qwen_cer_max: 0.20}
+    ws_zh:  {cer_max: 0.45, snr_min: 5,  dnsmos_ovr_min: 2.3, qwen_cer_max: 0.18}
+    ws_yue: {cer_max: 0.45, snr_min: 5,  dnsmos_ovr_min: 2.3, qwen_cer_max: 0.25}
+    ws_ja:  {cer_max: 0.45, snr_min: 5,  dnsmos_ovr_min: 2.3, qwen_cer_max: 0.22}
+    ws_ko:  {cer_max: 0.45, snr_min: 5,  dnsmos_ovr_min: 2.3, qwen_cer_max: 0.20}
+
+  quality_strict:
+    music:
+      bw_flag: [ok, likely_22k, likely_16k, hf_limited, inflated]
+      loudness_flag: [normal, quiet, loud]
+    audioset:
+      bw_flag: [ok, likely_22k, likely_16k, hf_limited, inflated]
+      loudness_flag: [normal, quiet, loud]
+    hifitts2:
+      wer_max: 0.05
+      bandwidth_min: 16000
+      speaker_count: 1
+    zhizhou:
+      bw_flag: [ok]
+      loudness_flag: [normal, quiet, loud]
+      cer_max: 0.10
+      dnsmos_min: 2.5
+    cv:
+      loudness_flag: [normal, quiet, loud]
+      bw_flag: [ok, likely_22k, likely_16k, hf_limited, inflated]
+    cot_zh:
+      language: Chinese
+      cer_max: 0.05
+      rate_min: 2.0
+      rate_max: 8.0
+      loudness_min: -35.0
+      active_ratio_min: 0.45
+    cot_en:
+      language: English
+      cer_max: 0.05
+      rate_min: 1.0
+      rate_max: 5.5
+      loudness_min: -35.0
+      active_ratio_min: 0.45
+    flash20:
+      bw_flag: [ok]
+      loudness_flag: [normal, quiet, loud]
+      asr_dist_max: 0.10
+
+  sources:
+    - name: music
+      task: music
+      min_seconds: 4
+      max_records: 1500000
+      weight: 700000
+      fit: crop
+      columns: {caption: resp_new}
+      keep:
+        bw_flag: ${data.quality_strict.music.bw_flag}
+        loudness_flag: ${data.quality_strict.music.loudness_flag}
+      paths:
+        - ${paths.data_root}/llp/data/cleaned_jsonl_0922/cleaned_music1_train1.jsonl
+        - ${paths.data_root}/llp/data/cleaned_jsonl_0922/cleaned_music2_train.jsonl
+        - ${paths.data_root}/llp/data/cleaned_jsonl_0922/cleaned_music3_train.jsonl
+        - ${paths.data_root}/llp/data/cleaned_jsonl_0922/cleaned_music4_train.jsonl
+        - ${paths.data_root}/llp/data/cleaned_jsonl_0922/cleaned_music5_train.jsonl
+        - ${paths.data_root}/llp/data/cleaned_jsonl_0922/cleaned_music6_train.jsonl
+    - name: freesound
+      task: sfx
+      min_seconds: 4
+      max_records: 500000
+      weight: 200000
+      paths:
+        - ${paths.data_root}/FreeSound/freesound.jsonl
+    - name: audioset
+      task: sfx
+      min_seconds: 4
+      max_records: 500000
+      weight: 200000
+      keep:
+        bw_flag: ${data.quality_strict.audioset.bw_flag}
+        loudness_flag: ${data.quality_strict.audioset.loudness_flag}
+      paths:
+        - ${paths.data_root}/AudioSet/audioset_unbaltrain.jsonl
+    - name: hifitts2
+      task: speech_en
+      max_records: 3000000
+      columns: {caption: resp, duration: duration}
+      keep:
+        wer:
+          max: ${data.quality_strict.hifitts2.wer_max}
+          allow_missing: false
+        bandwidth:
+          min: ${data.quality_strict.hifitts2.bandwidth_min}
+          allow_missing: false
+        speaker_count: ${data.quality_strict.hifitts2.speaker_count}
+      paths:
+        - ${paths.data_root}/SPEECH/hifitts-2/manifest_44khz.jsonl
+    - name: zhizhou
+      task: speech_zh
+      max_records: 5000000
+      columns: {caption: resp, duration: duration}
+      keep:
+        bw_flag: ${data.quality_strict.zhizhou.bw_flag}
+        loudness_flag: ${data.quality_strict.zhizhou.loudness_flag}
+        cer:
+          max: ${data.quality_strict.zhizhou.cer_max}
+          allow_missing: false
+        dnsmos:
+          min: ${data.quality_strict.zhizhou.dnsmos_min}
+          allow_missing: false
+      paths:
+        - ${paths.data_root}/zhizhou_soul/manifest_16khz.jsonl
+    # ---------------------------------------------------------------- WorldSpeech (30 locales, Qwen3-ASR verified)
+    - {<<: *ws_ar_qwen,  name: ws_ar_bh,  task: speech_ar,  paths: ["${paths.qa_sidecar_root}/ar_bh"]}
+    - {<<: *ws_ar_qwen,  name: ws_ar_iq,  task: speech_ar,  paths: ["${paths.qa_sidecar_root}/ar_iq"]}
+    - {<<: *ws_ar_qwen,  name: ws_ar_kw,  task: speech_ar,  paths: ["${paths.qa_sidecar_root}/ar_kw"]}
+    - {<<: *ws_ar_qwen,  name: ws_ar_ma,  task: speech_ar,  paths: ["${paths.qa_sidecar_root}/ar_ma"]}
+    - {<<: *ws_zh_qwen,  name: ws_zh_tw,  task: speech_zh,  paths: ["${paths.qa_sidecar_root}/zh_tw"]}
+    - {<<: *ws_yue_qwen, name: ws_yue_hk, task: speech_yue, paths: ["${paths.qa_sidecar_root}/yue_hk"]}
+    - {<<: *ws_en_qwen,  name: ws_en_au,  task: speech_en,  paths: ["${paths.qa_sidecar_root}/en_au"]}
+    - {<<: *ws_en_qwen,  name: ws_en_jm,  task: speech_en,  paths: ["${paths.qa_sidecar_root}/en_jm"]}
+    - {<<: *ws_en_qwen,  name: ws_en_ke,  task: speech_en,  paths: ["${paths.qa_sidecar_root}/en_ke"]}
+    - {<<: *ws_en_qwen,  name: ws_en_nz,  task: speech_en,  paths: ["${paths.qa_sidecar_root}/en_nz"]}
+    - {<<: *ws_en_qwen,  name: ws_en_sl,  task: speech_en,  paths: ["${paths.qa_sidecar_root}/en_sl"]}
+    - {<<: *ws_en_qwen,  name: ws_en_us,  task: speech_en,  paths: ["${paths.qa_sidecar_root}/en_us"]}
+    - {<<: *ws_en_qwen,  name: ws_en_zm,  task: speech_en,  paths: ["${paths.qa_sidecar_root}/en_zm"]}
+    - {<<: *ws_fr_qwen,  name: ws_ca_fr,  task: speech_fr,  paths: ["${paths.qa_sidecar_root}/ca_fr"]}
+    - {<<: *ws_fr_qwen,  name: ws_fr_ca,  task: speech_fr,  paths: ["${paths.qa_sidecar_root}/fr_ca"]}
+    - {<<: *ws_fr_qwen,  name: ws_fr_cd,  task: speech_fr,  paths: ["${paths.qa_sidecar_root}/fr_cd"]}
+    - {<<: *ws_de_qwen,  name: ws_de_at,  task: speech_de,  paths: ["${paths.qa_sidecar_root}/de_at"]}
+    - {<<: *ws_de_qwen,  name: ws_de_li,  task: speech_de,  paths: ["${paths.qa_sidecar_root}/de_li"]}
+    - {<<: *ws_ja_qwen,  name: ws_ja_jp,  task: speech_ja,  paths: ["${paths.qa_sidecar_root}/ja_jp"]}
+    - {<<: *ws_ko_qwen,  name: ws_ko_kr,  task: speech_ko,  paths: ["${paths.qa_sidecar_root}/ko_kr"]}
+    - {<<: *ws_ru_qwen,  name: ws_ru_ru,  task: speech_ru,  paths: ["${paths.qa_sidecar_root}/ru_ru"]}
+    - {<<: *ws_es_qwen,  name: ws_es_ar,  task: speech_es,  paths: ["${paths.qa_sidecar_root}/es_ar"]}
+    - {<<: *ws_es_qwen,  name: ws_es_cl,  task: speech_es,  paths: ["${paths.qa_sidecar_root}/es_cl"]}
+    - {<<: *ws_es_qwen,  name: ws_es_co,  task: speech_es,  paths: ["${paths.qa_sidecar_root}/es_co"]}
+    - {<<: *ws_es_qwen,  name: ws_es_es,  task: speech_es,  paths: ["${paths.qa_sidecar_root}/es_es"]}
+    - {<<: *ws_es_qwen,  name: ws_es_mx,  task: speech_es,  paths: ["${paths.qa_sidecar_root}/es_mx"]}
+    - {<<: *ws_es_qwen,  name: ws_es_pe,  task: speech_es,  paths: ["${paths.qa_sidecar_root}/es_pe"]}
+    - {<<: *ws_es_qwen,  name: ws_es_pr,  task: speech_es,  paths: ["${paths.qa_sidecar_root}/es_pr"]}
+    - {<<: *ws_es_qwen,  name: ws_es_py,  task: speech_es,  paths: ["${paths.qa_sidecar_root}/es_py"]}
+    - {<<: *ws_es_qwen,  name: ws_es_uy,  task: speech_es,  paths: ["${paths.qa_sidecar_root}/es_uy"]}
+    # ---------------------------------------------------------------- CommonVoice 26.0 (16 locales)
+    - {<<: *cv_strict, name: cv_en, task: speech_en, max_records: 200000, paths: ["${paths.commonvoice_jsonl}/commonvoice_en_26.0.resp.jsonl"]}
+    - {<<: *cv_strict, name: cv_de, task: speech_de, max_records: 300000, paths: ["${paths.commonvoice_jsonl}/commonvoice_de_26.0.resp.jsonl"]}
+    - {<<: *cv_strict, name: cv_fr, task: speech_fr, max_records: 300000, paths: ["${paths.commonvoice_jsonl}/commonvoice_fr_26.0.resp.jsonl"]}
+    - {<<: *cv_strict, name: cv_es, task: speech_es, max_records: 300000, paths: ["${paths.commonvoice_jsonl}/commonvoice_es_26.0.resp.jsonl"]}
+    - {<<: *cv_strict, name: cv_it, task: speech_it, paths: ["${paths.commonvoice_jsonl}/commonvoice_it_26.0.resp.jsonl"]}
+    - {<<: *cv_strict, name: cv_pt, task: speech_pt, paths: ["${paths.commonvoice_jsonl}/commonvoice_pt_26.0.resp.jsonl"]}
+    - {<<: *cv_strict, name: cv_th, task: speech_th, paths: ["${paths.commonvoice_jsonl}/commonvoice_th_26.0.resp.jsonl"]}
+    - {<<: *cv_strict, name: cv_nan_tw, task: speech_nan, min_seconds: 2, paths: ["${paths.commonvoice_jsonl}/commonvoice_nan-tw_26.0.resp.jsonl"]}
+    - {<<: *cv_strict, name: cv_ar, task: speech_ar, paths: ["${paths.commonvoice_jsonl}/commonvoice_ar_26.0.resp.jsonl"]}
+    - {<<: *cv_strict, name: cv_ja, task: speech_ja, paths: ["${paths.commonvoice_jsonl}/commonvoice_ja_26.0.resp.jsonl"]}
+    - {<<: *cv_strict, name: cv_ko, task: speech_ko, holdout_ppm: 20000, paths: ["${paths.commonvoice_jsonl}/commonvoice_ko_26.0.resp.jsonl"]}
+    - {<<: *cv_strict, name: cv_ru, task: speech_ru, paths: ["${paths.commonvoice_jsonl}/commonvoice_ru_26.0.resp.jsonl"]}
+    - {<<: *cv_strict, name: cv_zh_cn, task: speech_zh, paths: ["${paths.commonvoice_jsonl}/commonvoice_zh-CN_26.0.resp.jsonl"]}
+    - {<<: *cv_strict, name: cv_zh_tw, task: speech_zh, paths: ["${paths.commonvoice_jsonl}/commonvoice_zh-TW_26.0.resp.jsonl"]}
+    - {<<: *cv_strict, name: cv_yue, task: speech_yue, paths: ["${paths.commonvoice_jsonl}/commonvoice_yue_26.0.resp.jsonl"]}
+    - {<<: *cv_strict, name: cv_zh_hk, task: speech_yue, paths: ["${paths.commonvoice_jsonl}/commonvoice_zh-HK_26.0.resp.jsonl"]}
+    # ---------------------------------------------------------------- CoT-TTS HQ (strict)
+    - <<: *cot_tts_strict
+      name: cot_zh
+      task: speech_zh
+      keep:
+        language: ${data.quality_strict.cot_zh.language}
+        qwen_asr_check.cer:
+          max: ${data.quality_strict.cot_zh.cer_max}
+          allow_missing: false
+        speaking_rate:
+          min: ${data.quality_strict.cot_zh.rate_min}
+          max: ${data.quality_strict.cot_zh.rate_max}
+          allow_missing: false
+        loudness:
+          min: ${data.quality_strict.cot_zh.loudness_min}
+          allow_missing: false
+        active_duration/src_duration:
+          min: ${data.quality_strict.cot_zh.active_ratio_min}
+          allow_missing: false
+      paths: ["${paths.cot_tts_root}/hq_zh.jsonl"]
+    - <<: *cot_tts_strict
+      name: cot_en
+      task: speech_en
+      keep:
+        language: ${data.quality_strict.cot_en.language}
+        qwen_asr_check.cer:
+          max: ${data.quality_strict.cot_en.cer_max}
+          allow_missing: false
+        speaking_rate:
+          min: ${data.quality_strict.cot_en.rate_min}
+          max: ${data.quality_strict.cot_en.rate_max}
+          allow_missing: false
+        loudness:
+          min: ${data.quality_strict.cot_en.loudness_min}
+          allow_missing: false
+        active_duration/src_duration:
+          min: ${data.quality_strict.cot_en.active_ratio_min}
+          allow_missing: false
+      paths: ["${paths.cot_tts_root}/hq_en.jsonl"]
+    # ---------------------------------------------------------------- Flash20 HQ multilingual (LAION-Audio-300M)
+    - {<<: *flash20_strict, name: flash20_ko, task: speech_ko, paths: ["${paths.flash20_jsonl}/flash20_ko.resp.jsonl"]}
+    - {<<: *flash20_strict, name: flash20_ja, task: speech_ja, paths: ["${paths.flash20_jsonl}/flash20_ja.resp.jsonl"]}
+    - {<<: *flash20_strict, name: flash20_ar, task: speech_ar, paths: ["${paths.flash20_jsonl}/flash20_ar.resp.jsonl"]}
+    - {<<: *flash20_strict, name: flash20_yue, task: speech_yue, holdout_ppm: 20000, paths: ["${paths.flash20_jsonl}/flash20_yue.resp.jsonl"]}

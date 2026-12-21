@@ -12,6 +12,8 @@ def collate_t2a(items: list[dict]) -> dict:
     return {
         "batch_id": items[0]["batch_id"],
         "waves": [item["wave"] for item in items],
+        "ref_waves": [item.get("ref_wave") for item in items],
+        "ref_seconds": torch.tensor([item.get("ref_seconds", 0) for item in items], dtype=torch.long),
         "seconds": torch.tensor([item["seconds"] for item in items], dtype=torch.long),
         "silence_seconds": torch.tensor([item.get("silence_seconds", 0) for item in items], dtype=torch.long),
         "valid_samples": torch.tensor([item["valid_samples"] for item in items], dtype=torch.long),
@@ -53,3 +55,18 @@ def encode_waves(vae, waves: list[torch.Tensor], device=None, allow_tf32: bool =
             for j, i in enumerate(members):
                 latents[i] = encoded[j]
     return latents
+
+
+@torch.no_grad()
+def encode_optional_waves(
+    vae, waves: list[torch.Tensor | None], device=None, allow_tf32: bool = False
+) -> list[torch.Tensor | None]:
+    """Encode only non-None reference waves while preserving slot indices."""
+    present_idx = [i for i, w in enumerate(waves) if w is not None]
+    if not present_idx:
+        return [None] * len(waves)
+    encoded = encode_waves(vae, [waves[i] for i in present_idx], device=device, allow_tf32=allow_tf32)
+    out: list[torch.Tensor | None] = [None] * len(waves)
+    for idx, z in zip(present_idx, encoded):
+        out[idx] = z
+    return out

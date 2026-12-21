@@ -1,0 +1,157 @@
+# Stage-2 HIGH-DENSITY PROBE mixture for fast emotion + zero-shot voice-cloning verification (6 sources).
+#
+# Concentrates 70% of sampling weight on `cot_zh_ref_emo` (35%) + `cot_en_ref_emo` (35%) with
+# `language_balance: false` so ~30% of every training batch carries LIVE clean reference audio
+# (~6-8x higher ref-audio gradient density than the 59-source full mixture), while retaining 30%
+# lightweight replay (`zhizhou` v2_clean 10%, `hifitts2` 10%, `music` 5%, `freesound` 5%) to keep
+# natural speech rhythm and non-speech audio intact.
+#
+# All 4 replay sources (`music`, `freesound`, `hifitts2`, `zhizhou`) share byte-identical
+# config_fingerprint with `outputs/data/index_s20_strict_qwen_v5` (ZERO rebuild; only builds
+# `cot_zh_ref_emo` & `cot_en_ref_emo`).
+#
+# Executable commands:
+#   bash scripts/data/prepare_ref_emo.sh
+#   bash scripts/data/build_index.sh --config configs/train/t2a_10b_s20_ref_emo_probe.yaml data.build.workers=64
+#   bash scripts/data/inspect_data.sh --config configs/train/t2a_10b_s20_ref_emo_probe.yaml inspect.world_size=8 inspect.grad_accum=2 inspect.steps=5000
+
+cot_tts_ref_emo: &cot_tts_ref_emo
+  group: cot_tts
+  columns:
+    caption: resp
+    duration: src_duration
+    ref_audio: ref_path
+    ref_duration: ref_duration
+    caption_emo: resp_emo
+    caption_emo_style: resp_emo_style
+  holdout_ppm: 500
+
+data:
+  quality_strict:
+    music:
+      bw_flag: [ok, likely_22k, likely_16k, hf_limited, inflated]
+      loudness_flag: [normal, quiet, loud]
+    hifitts2:
+      wer_max: 0.05
+      bandwidth_min: 16000
+      speaker_count: 1
+    zhizhou:
+      bw_flag: [ok]
+      loudness_flag: [normal, quiet, loud]
+      cer_max: 0.10
+      dnsmos_min: 2.5
+    cot_zh:
+      language: Chinese
+      cer_max: 0.05
+      rate_min: 2.0
+      rate_max: 8.0
+      loudness_min: -35.0
+      active_ratio_min: 0.72
+    cot_en:
+      language: English
+      cer_max: 0.05
+      rate_min: 1.0
+      rate_max: 5.5
+      loudness_min: -35.0
+      active_ratio_min: 0.68
+
+  sources:
+    # ---------------------------------------------------------------- CoT-TTS HQ ref+emo (70% total weight)
+    - <<: *cot_tts_ref_emo
+      name: cot_zh_ref_emo
+      task: speech_zh
+      weight: 350000
+      keep:
+        language: ${data.quality_strict.cot_zh.language}
+        qwen_asr_check.cer:
+          max: ${data.quality_strict.cot_zh.cer_max}
+          allow_missing: false
+        speaking_rate:
+          min: ${data.quality_strict.cot_zh.rate_min}
+          max: ${data.quality_strict.cot_zh.rate_max}
+          allow_missing: false
+        loudness:
+          min: ${data.quality_strict.cot_zh.loudness_min}
+          allow_missing: false
+        active_duration/src_duration:
+          min: ${data.quality_strict.cot_zh.active_ratio_min}
+          allow_missing: false
+      paths: ["${paths.ref_emo_jsonl}/cot_zh.jsonl"]
+    - <<: *cot_tts_ref_emo
+      name: cot_en_ref_emo
+      task: speech_en
+      weight: 350000
+      keep:
+        language: ${data.quality_strict.cot_en.language}
+        qwen_asr_check.cer:
+          max: ${data.quality_strict.cot_en.cer_max}
+          allow_missing: false
+        speaking_rate:
+          min: ${data.quality_strict.cot_en.rate_min}
+          max: ${data.quality_strict.cot_en.rate_max}
+          allow_missing: false
+        loudness:
+          min: ${data.quality_strict.cot_en.loudness_min}
+          allow_missing: false
+        active_duration/src_duration:
+          min: ${data.quality_strict.cot_en.active_ratio_min}
+          allow_missing: false
+      paths: ["${paths.ref_emo_jsonl}/cot_en.jsonl"]
+    # ---------------------------------------------------------------- Lightweight replay anchors (30% total weight; 0 rebuild vs v5)
+    - name: zhizhou
+      task: speech_zh
+      max_records: 4500000
+      weight: 100000
+      columns: {caption: resp, duration: duration}
+      keep:
+        bw_flag: ${data.quality_strict.zhizhou.bw_flag}
+        loudness_flag: ${data.quality_strict.zhizhou.loudness_flag}
+        cer:
+          max: ${data.quality_strict.zhizhou.cer_max}
+          allow_missing: false
+        dnsmos:
+          min: ${data.quality_strict.zhizhou.dnsmos_min}
+          allow_missing: false
+      paths:
+        - ${paths.data_root}/zhizhou_soul/manifest_16khz.v2_clean.jsonl
+    - name: hifitts2
+      task: speech_en
+      max_records: 3000000
+      sample_reverse: true
+      weight: 100000
+      columns: {caption: resp, duration: duration}
+      keep:
+        wer:
+          max: ${data.quality_strict.hifitts2.wer_max}
+          allow_missing: false
+        bandwidth:
+          min: ${data.quality_strict.hifitts2.bandwidth_min}
+          allow_missing: false
+        speaker_count: ${data.quality_strict.hifitts2.speaker_count}
+      paths:
+        - ${paths.data_root}/SPEECH/hifitts-2/manifest_44khz.jsonl
+    - name: music
+      task: music
+      min_seconds: 4
+      max_records: 1500000
+      sample_reverse: true
+      weight: 50000
+      fit: crop
+      columns: {caption: resp_new}
+      keep:
+        bw_flag: ${data.quality_strict.music.bw_flag}
+        loudness_flag: ${data.quality_strict.music.loudness_flag}
+      paths:
+        - ${paths.data_root}/llp/data/cleaned_jsonl_0922/cleaned_music1_train1.jsonl
+        - ${paths.data_root}/llp/data/cleaned_jsonl_0922/cleaned_music2_train.jsonl
+        - ${paths.data_root}/llp/data/cleaned_jsonl_0922/cleaned_music3_train.jsonl
+        - ${paths.data_root}/llp/data/cleaned_jsonl_0922/cleaned_music4_train.jsonl
+        - ${paths.data_root}/llp/data/cleaned_jsonl_0922/cleaned_music5_train.jsonl
+        - ${paths.data_root}/llp/data/cleaned_jsonl_0922/cleaned_music6_train.jsonl
+    - name: freesound
+      task: sfx
+      min_seconds: 4
+      max_records: 500000
+      weight: 50000
+      paths:
+        - ${paths.data_root}/FreeSound/freesound.jsonl

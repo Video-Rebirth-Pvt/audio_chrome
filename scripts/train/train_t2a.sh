@@ -14,6 +14,10 @@
 #   NNODES=4 NODE_RANK=0 MASTER_ADDR=10.0.0.1 bash scripts/train/train_t2a.sh configs/train/t2a_10b.yaml train.parallel.shard_size=8
 #   bash scripts/train/train_t2a.sh configs/train/t2a_10b.yaml train.tensorboard=false
 #
+# In a Pod (/public + /jsfeng mounts are auto-detected; PET_* / VC_* multi-node env vars are also supported):
+#   cd /jsfeng/1_CODE/AUDIO/PreTrain/Chrome-10B && bash scripts/train/train_t2a.sh configs/train/t2a_10b_s20_ws_cv.yaml
+#   CHROME_PUBLIC_ROOT=/public CHROME_USER_ROOT=/jsfeng bash scripts/train/train_t2a.sh configs/train/t2a_1b_s20_ws_cv.yaml
+#
 # Stop leftover ranks (Ctrl-C / closing the terminal often leaves orphans on GPU):
 #   bash scripts/train/kill_t2a.sh
 #   bash scripts/train/kill_t2a.sh configs/train/t2a_10b.yaml
@@ -38,12 +42,23 @@ source scripts/env.sh
 
 CONFIG="${1:-configs/train/t2a_smoke.yaml}"
 shift || true
-if [[ -z "${NPROC:-}" ]]; then
-  if [[ -n "${CUDA_VISIBLE_DEVICES:-}" ]]; then
-    NPROC=$(awk -F, '{print NF}' <<< "${CUDA_VISIBLE_DEVICES}")
-  else
-    NPROC=$(nvidia-smi -L 2>/dev/null | wc -l)
-  fi
+
+NPROC="${NPROC:-${PET_NPROC_PER_NODE:-}}"
+if [[ -z "${NPROC}" ]]; then
+  cvd="${CUDA_VISIBLE_DEVICES:-}"
+  cvd="${cvd// /}"
+  case "${cvd}" in
+    ""|all|ALL|void|NoDevFiles|none|NONE|-1)
+      if command -v nvidia-smi >/dev/null 2>&1; then
+        NPROC="$(nvidia-smi -L 2>/dev/null | grep -c '^GPU ' || true)"
+      else
+        NPROC=0
+      fi
+      ;;
+    *)
+      NPROC="$(awk -F, '{c=0; for(i=1;i<=NF;i++) if($i!="") c++; print c}' <<< "${cvd}")"
+      ;;
+  esac
 fi
 NPROC=$(( NPROC > 0 ? NPROC : 1 ))
 export OMP_NUM_THREADS="${OMP_NUM_THREADS:-8}"
@@ -51,13 +66,17 @@ export OMP_NUM_THREADS="${OMP_NUM_THREADS:-8}"
 # watchdog long enough that a slow-but-alive writer is not treated as a dead rank.
 export TORCH_NCCL_HEARTBEAT_TIMEOUT_SEC="${TORCH_NCCL_HEARTBEAT_TIMEOUT_SEC:-1800}"
 
-NNODES="${NNODES:-1}"
+NNODES="${NNODES:-${PET_NNODES:-${VC_WORKER_NUM:-1}}}"
 if [[ "${NNODES}" -gt 1 ]]; then
-  LAUNCH=(--nnodes "${NNODES}" --node_rank "${NODE_RANK:?set NODE_RANK on every node}"
-          --master_addr "${MASTER_ADDR:?set MASTER_ADDR to node 0}" --master_port "${MASTER_PORT:-29500}")
+  NODE_RANK="${NODE_RANK:-${PET_NODE_RANK:-${VC_TASK_INDEX:-}}}"
+  MASTER_ADDR="${MASTER_ADDR:-${PET_MASTER_ADDR:-}}"
+  MASTER_PORT="${MASTER_PORT:-${PET_MASTER_PORT:-29500}}"
+  LAUNCH=(--nnodes "${NNODES}" --node_rank "${NODE_RANK:?set NODE_RANK (or PET_NODE_RANK/VC_TASK_INDEX) on every node}"
+          --master_addr "${MASTER_ADDR:?set MASTER_ADDR (or PET_MASTER_ADDR) to node 0}" --master_port "${MASTER_PORT}")
 else
   LAUNCH=(--standalone)
 fi
 
+echo "[train_t2a] python=${PYTHON} public=${PUBLIC_ROOT} user=${USER_ROOT} nnodes=${NNODES} nproc=${NPROC} config=${CONFIG}"
 "${PYTHON}" -m torch.distributed.run "${LAUNCH[@]}" --nproc_per_node "${NPROC}" \
   -m chrome.train.cli train "${CONFIG}" "$@"

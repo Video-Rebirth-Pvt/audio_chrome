@@ -1,0 +1,36 @@
+# 10B T2A at 20 s: the t2a_10b_s20_ws_cv mixture (51 sources) plus AudioFilter clean_v1 CoT-TTS HQ
+# (cot_zh + cot_en, configs/data/sources_t2a_ws_cv_cot.yaml).
+#
+# All 51 existing indexes in outputs/data/index_s20 match their fingerprints and are reused as-is; only
+# cot_zh and cot_en are built incrementally. Before launching 10B training, fill the text cache for the new
+# CoT-TTS captions so training stays cache-only (no online 49 GB Qwen3-VL-32B per rank).
+#
+# Val: existing VR-Foley + ws + cv (~1,749 clips) plus the cot_tts group (256 holdout clips, 128 zh + 128 en),
+# ~2,005 clips total (still under data.val.max_total_clips = 2048). Loss logs as loss/cot_tts/speech_zh,
+# loss/cot_tts/speech_en and loss/cot_tts.
+#
+# Output: outputs/train/t2a_10b_s20_ws_cv_cot/<YYYYMMDD_HHMMSS>/{config.yaml, log.jsonl, tb/, checkpoints/, samples/}
+#
+# Executable commands:
+#   bash scripts/data/build_index.sh --config configs/train/t2a_10b_s20_ws_cv_cot.yaml data.only=[cot_zh,cot_en] data.build.workers=32
+#   bash scripts/data/inspect_data.sh --config configs/train/t2a_10b_s20_ws_cv_cot.yaml
+#   bash scripts/data/bench_loader.sh --config configs/train/t2a_10b_s20_ws_cv_cot.yaml bench.output_dir=outputs/data/bench_ws_cv_cot
+#   GPUS=0,1,2,3,4,5,6,7 bash scripts/text/cache_text_multi.sh configs/train/t2a_10b_s20_ws_cv_cot.yaml text_cache.stats_captions=0 text_cache.batch=256
+#   bash scripts/train/train_t2a.sh configs/train/t2a_10b_s20_ws_cv_cot.yaml data.loader.subset=100 train.max_steps=20 train.run_name=t2a_10b_s20_ws_cv_cot_dry
+#   bash scripts/train/train_t2a.sh configs/train/t2a_10b_s20_ws_cv_cot.yaml
+#   bash scripts/train/train_t2a.sh configs/train/t2a_10b_s20_ws_cv_cot.yaml data.loader.silence_pad.enabled=true data.loader.language_balance.enabled=true
+#   bash scripts/train/tensorboard.sh outputs/train/t2a_10b_s20_ws_cv_cot
+_base_: [t2a_10b_s20_ws_cv.yaml, ../data/sources_t2a_ws_cv_cot.yaml]
+
+train:
+  run_name: t2a_10b_s20_ws_cv_cot
+  # Best 10B EMA checkpoint (20261028_213746 step 38k, val=0.2537); fresh AdamW & fresh data stream.
+  init_from: ${paths.output_root}/train/t2a_10b_s20_ws_cv/20261028_213746/checkpoints/step_0038000
+  init_weights: ema
+
+data:
+  loader:
+    silence_pad:
+      enabled: true
+    language_balance:
+      enabled: true

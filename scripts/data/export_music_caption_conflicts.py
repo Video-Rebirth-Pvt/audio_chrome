@@ -11,11 +11,16 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-DATA = Path("/mnt/data04/480634/public/0_DATA/1_AUDIO/llp/data/cleaned_jsonl_0922")
+sys.path.insert(0, str(ROOT))
+
+from chrome.paths import public_path  # noqa: E402
+
+DATA = public_path("0_DATA/1_AUDIO/llp/data/cleaned_jsonl_0922")
 MANIFESTS = [
     DATA / "cleaned_music1_train1.jsonl",
     DATA / "cleaned_music2_train.jsonl",

@@ -29,11 +29,13 @@ import warnings
 from pathlib import Path
 from typing import Any
 
+from chrome.paths import resolve_path, resolve_path_str, user_path
+
 with warnings.catch_warnings():
     warnings.simplefilter("ignore")
     import zhconv
 
-DEFAULT_MODEL = "/mnt/data04/480634/728342682@qq.com/1_CODE/ASR/QWEN3ASR/Qwen3-ASR/Qwen3-ASR-1.7B"
+DEFAULT_MODEL = str(user_path("1_CODE/ASR/QWEN3ASR/Qwen3-ASR/Qwen3-ASR-1.7B"))
 ASR_LOG = "asr_log.jsonl"
 ASR_TREND = "asr_trend.tsv"
 ASR_PLOT = "asr_trend.png"
@@ -385,7 +387,7 @@ class Transcriber:
         from qwen_asr import Qwen3ASRModel
 
         self.model = Qwen3ASRModel.from_pretrained(
-            model, dtype=torch.bfloat16, device_map=device,
+            resolve_path_str(model), dtype=torch.bfloat16, device_map=device,
             max_inference_batch_size=batch, max_new_tokens=max_new_tokens,
         )
 
@@ -444,8 +446,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--batch", type=int, default=16)
     parser.add_argument("--max-new-tokens", type=int, default=512)
     args = parser.parse_args(argv)
+    args.model = resolve_path_str(args.model)
 
-    run = resolve_run(args.run)
+    run = resolve_run(resolve_path(args.run))
     print(f"[asr] run {run}", flush=True)
     wanted = set(args.steps) if args.steps else None
     if args.rescore:

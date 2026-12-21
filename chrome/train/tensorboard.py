@@ -26,6 +26,7 @@ SKIP = frozenset({"event", "step"})
 CURSOR = "cursor.json"
 AUDIO_LAYOUT = "stereo"
 ASR_LOG = "asr_log.jsonl"
+REF_EVAL_LOG = "ref_eval_log.jsonl"
 
 
 def flatten_scalars(record: dict[str, Any]) -> dict[str, float]:
@@ -104,6 +105,7 @@ class TensorBoardLogger:
         self.writer = None
         self.cursor: dict[str, Any] = {"scalars": {}, "audio_steps": []}
         self._asr_size = -1
+        self._ref_eval_size = -1
         self._log = log or (lambda message: print(message, flush=True))
         if not enabled:
             return
@@ -131,8 +133,9 @@ class TensorBoardLogger:
         seen[event] = max(int(seen.get(event, -1)), step)
         self._save_cursor()
         self.writer.flush()
-        if event != "asr":
+        if event not in ("asr", "ref_eval"):
             self._poll_asr()
+            self._poll_ref_eval()
 
     def _import_log(self, path: Path) -> dict[str, int]:
         """Rows newer than the per-event cursor. Returns rows written per event."""
@@ -167,18 +170,29 @@ class TensorBoardLogger:
         self._asr_size = size
         return self._import_log(path).get("asr", 0)
 
+    def _poll_ref_eval(self) -> int:
+        path = self.run_dir / REF_EVAL_LOG
+        try:
+            size = path.stat().st_size
+        except OSError:
+            return 0
+        if size == self._ref_eval_size:
+            return 0
+        self._ref_eval_size = size
+        return self._import_log(path).get("ref_eval", 0)
+
     def log_previews(self, step: int, sample_dir: Path) -> None:
         if self.writer is None or not self.audio or not sample_dir.is_dir():
             return
         done = self.cursor.setdefault("audio_steps", [])
         if int(step) in {int(s) for s in done}:
             return
-        import torchaudio
+        from chrome.data.audio_io import read_audio
 
         wrote = 0
         file_writer = self.writer._get_file_writer()
         for wav in sorted(sample_dir.glob("*.wav")):
-            audio, rate = torchaudio.load(str(wav))
+            audio, rate = read_audio(wav)
             file_writer.add_summary(audio_summary(f"preview/{wav.stem}", audio.float(), int(rate)), global_step=int(step))
             wrote += 1
         if wrote:
@@ -195,6 +209,7 @@ class TensorBoardLogger:
         n_val = written.pop("val", 0)
         n_train = sum(written.values())
         self._poll_asr()
+        self._poll_ref_eval()
         n_wav = 0
         samples = self.run_dir / "samples"
         if self.audio and samples.is_dir():

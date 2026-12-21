@@ -12,15 +12,18 @@ import torch
 import torchaudio
 
 from chrome.data.blobs import parse_blob_ref, read_blob
+from chrome.paths import resolve_path_str
 
 _RESAMPLERS: dict[tuple[int, int], torchaudio.transforms.Resample] = {}
 
 
 def audio_source(path: str | Path) -> Callable[[], str | io.BytesIO]:
     """Opener for a decoder: the path itself, or a fresh in-memory file per call for a blob ref."""
-    if parse_blob_ref(str(path)) is None:
-        return lambda: str(path)
-    data = read_blob(str(path))
+    raw = str(path)
+    if parse_blob_ref(raw) is None:
+        resolved = resolve_path_str(raw)
+        return lambda: resolved
+    data = read_blob(raw)
     return lambda: io.BytesIO(data)
 
 

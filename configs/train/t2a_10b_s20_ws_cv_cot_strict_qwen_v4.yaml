@@ -1,0 +1,72 @@
+# 10B T2A at 20 s (Qwen3-ASR verified WorldSpeech + Flash v4 superset + Zhizhou Soul v2 clean/Cantonese),
+# continued from the strongest strict_v1 EMA milestone (override `train.init_from=...` if step_0043000 wins).
+#
+# Key upgrades over v3:
+#   - Flash v4 superset: ko ~929k/1588h (+72%), ja ~255k/431h (+68%), ar ~340k/618h (+68%),
+#     zh ~324k/555h (new multi-domain YouTube/podcast Mandarin), yue ~4.6k (2x vs v3, asr_dist<=0.15).
+#   - Zhizhou Soul v2: `zhizhou` upgraded to `manifest_16khz.v2_clean.jsonl` (6.23M in 3-20s, capped at 4.5M,
+#     61.3% Qwen3-ASR upgraded captions + 3.29M strict chat2025) + new `zhizhou_yue` (~69.5k s2hk Cantonese,
+#     doubling total Cantonese pool to ~151k clips with zero overlap).
+#   - Inherits v3 freshness & stability: non-speech weights reduced (`~2.8%` clips), 6 capped sources on
+#     `sample_reverse: true` (3.96M complement clips), `ema_decay: 0.9999`, `lr: 3.0e-5`, 50k cosine,
+#     `keep_every: 5000`.
+#   - Isolated index directory (`outputs/data/index_s20_strict_qwen_v4`) leaving all v1/v2/v3 runs untouched.
+#
+# Output: outputs/train/t2a_10b_s20_ws_cv_cot_strict_qwen_v4/<YYYYMMDD_HHMMSS>/
+#
+# Executable commands:
+#   # 1) Prepare Flash v4 Chrome manifests (ko/ja/ar/zh from hq, yue from train_bw_ok)
+#   bash scripts/data/prepare_flash20.sh \
+#     --src /mnt/data04/480634/728342682@qq.com/1_CODE/FILTER/AudioFilter/outputs/merged_flash_clean_v4/hq \
+#     --out outputs/data/flash_v4_chrome --languages Korean Japanese Arabic Chinese
+#   bash scripts/data/prepare_flash20.sh \
+#     --src /mnt/data04/480634/728342682@qq.com/1_CODE/FILTER/AudioFilter/outputs/merged_flash_clean_v4/train_bw_ok \
+#     --out outputs/data/flash_v4_chrome --languages Cantonese
+#
+#   # 2) Build Arrow indexes into outputs/data/index_s20_strict_qwen_v4
+#   bash scripts/data/build_index.sh --config configs/train/t2a_10b_s20_ws_cv_cot_strict_qwen_v4.yaml data.build.workers=64
+#
+#   # 3) Inspect mixture rows, hours, drops, and language shares
+#   bash scripts/data/inspect_data.sh --config configs/train/t2a_10b_s20_ws_cv_cot_strict_qwen_v4.yaml inspect.world_size=8 inspect.grad_accum=2
+#
+#   # 4) Incrementally pre-cache newly added Flash v4 + Zhizhou v2 text embeddings (Pod 8 GPUs)
+#   GPUS=0,1,2,3,4,5,6,7 bash scripts/text/cache_text_multi.sh configs/train/t2a_10b_s20_ws_cv_cot_strict_qwen_v4.yaml text_cache.stats_captions=0 text_cache.batch=256
+#
+#   # 5) Dry-run smoke check & full 50k training (Pod 8 GPUs; add train.init_from=... if starting from step_0043000)
+#   bash scripts/train/train_t2a.sh configs/train/t2a_10b_s20_ws_cv_cot_strict_qwen_v4.yaml data.loader.subset=100 train.max_steps=20 train.run_name=t2a_10b_s20_ws_cv_cot_strict_qwen_v4_dry
+#   bash scripts/train/train_t2a.sh configs/train/t2a_10b_s20_ws_cv_cot_strict_qwen_v4.yaml
+#   bash scripts/train/tensorboard.sh outputs/train/t2a_10b_s20_ws_cv_cot_strict_qwen_v4
+_base_: [t2a_10b_s20_ws_cv_cot_strict.yaml, ../data/sources_t2a_ws_cv_cot_strict_qwen_v4.yaml]
+
+train:
+  run_name: t2a_10b_s20_ws_cv_cot_strict_qwen_v4
+  # Strongest verified multilingual EMA milestone (strict_v1 step_0034000; switch if step_0043000 beats it).
+  init_from: ${paths.output_root}/train/t2a_10b_s20_ws_cv_cot_strict/milestones/step_0034000
+  init_weights: ema
+  seed: 2028
+  grad_accum: 2
+  # Balanced peak LR + 50k cosine horizon (~0.82 LR integral; smooth continuation).
+  lr: 3.0e-5
+  lr_schedule: cosine
+  min_lr_ratio: 0.1
+  warmup_steps: 1500
+  max_steps: 50000
+  # Long-horizon EMA (~10k steps) to dampen late-stage final_layer gradient variance.
+  ema_decay: 0.9999
+  keep_ckpts: 1
+  keep_every: 5000
+
+data:
+  index_root: ${paths.output_root}/data/index_s20_strict_qwen_v4
+  source_defaults:
+    # Matches index_s20_strict_qwen_v3 so all 52 unchanged sources share identical fingerprints & text cache.
+    sample_seed: 3
+  loader:
+    silence_pad:
+      enabled: true
+    language_balance:
+      enabled: true
+      alpha: 0.6
+      max_epochs: 12
+  val:
+    max_total_clips: 2560

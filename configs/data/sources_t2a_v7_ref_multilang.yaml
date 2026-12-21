@@ -1,0 +1,505 @@
+# Stage-2 v7 MULTILINGUAL ALL-MODAL Ref T2A mixture (24 sources: 12 ref-paired [90.3%] + 12 light anchors [9.7%]).
+#
+# Key upgrades over v6 (`sources_t2a_v6_ref_allmodal.yaml`):
+#   1. Fixes ZH slow-audiobook pacing drift & formal-news sparsity by rebalancing ZH Ref (28.0%):
+#      `zhizhou_ref` (13.5%, 3.66 char/s) + `flash20_zh_ref` (7.0%, 4.71 char/s natural speech, 101k pairs / 182h)
+#      + `cot_zh_ref_emo_pure` (7.5%, expressive natural prosody).
+#   2. Unlocks zero-shot voice cloning across 4 new languages (15.8%, previously 0h Ref in v6):
+#      - `flash20_ko_ref` (6.5%): gold subset `dnsmos_ovr >= 2.85` (315k pairs / 576h)
+#      - `flash20_ar_ref` (5.5%): high-quality subset `dnsmos_ovr >= 2.80` (166k pairs / 311h)
+#      - `flash20_ja_ref` (3.5%): 67k pairs / 119h
+#      - `flash20_yue_ref` (0.3%): strict `asr_dist <= 0.20` subset (3.2k pairs / 5h, capped to <8 epochs)
+#   3. Preserves EN Ref (28.0%: `hifitts2_ref` 12% + de-clipped `cv_en_ref` 10% + `cot_en_ref_emo_pure` 6%),
+#      Music Ref (11.0%), SFX Ref+Anchor (9.0%), and 11 multilingual anti-forgetting anchors (8.2%, incl. `zhizhou_yue` 0.9%).
+#   4. Shares `index_root: outputs/data/index_s20_strict_qwen_v5`: ALL 19 existing sources keep byte-for-byte
+#      identical `config_fingerprint` (ZERO rebuild); only the 5 new `flash20_*_ref` sources need indexing (~30s).
+#
+# Executable commands:
+#   # 1. Build index ONLY for the 5 new flash20_*_ref sources (reuses all 19 existing v5/v6 indexes)
+#   bash scripts/data/build_index.sh --config configs/train/t2a_10b_s20_v7_ref_multilang.yaml data.build.workers=64
+#   # 2. Inspect full v7 mixture, effective ref exposure, and epoch budgets
+#   bash scripts/data/inspect_data.sh --config configs/train/t2a_10b_s20_v7_ref_multilang.yaml inspect.world_size=8 inspect.grad_accum=2 inspect.steps=20000
+
+# ---------------------------------------------------------------- Reused WorldSpeech anchors (Qwen3-ASR verified)
+worldspeech_base: &ws_qwen_base
+  group: ws
+  include: "*train-*.parquet"
+  blobs: ${paths.worldspeech_root}
+  sidecar: ${paths.ws_qwen_sidecar_root}
+  columns: {audio: audio, caption: resp, duration: duration}
+
+worldspeech_en_qwen: &ws_en_qwen
+  <<: *ws_qwen_base
+  keep:
+    qa_risk_level: [clean]
+    qa_no_fatal_markup: true
+    cer:
+      max: ${data.quality_strict_qwen.ws_en.cer_max}
+      allow_missing: false
+    snr:
+      min: ${data.quality_strict_qwen.ws_en.snr_min}
+      allow_missing: true
+    dnsmos_ovr:
+      min: ${data.quality_strict_qwen.ws_en.dnsmos_ovr_min}
+      allow_missing: true
+    qwen_flag: [ok]
+    qwen_cer:
+      max: ${data.quality_strict_qwen.ws_en.qwen_cer_max}
+      allow_missing: false
+
+worldspeech_fr_qwen: &ws_fr_qwen
+  <<: *ws_qwen_base
+  keep:
+    qa_risk_level: [clean]
+    qa_no_fatal_markup: true
+    cer:
+      max: ${data.quality_strict_qwen.ws_fr.cer_max}
+      allow_missing: false
+    snr:
+      min: ${data.quality_strict_qwen.ws_fr.snr_min}
+      allow_missing: true
+    dnsmos_ovr:
+      min: ${data.quality_strict_qwen.ws_fr.dnsmos_ovr_min}
+      allow_missing: true
+    qwen_flag: [ok]
+    qwen_cer:
+      max: ${data.quality_strict_qwen.ws_fr.qwen_cer_max}
+      allow_missing: false
+
+worldspeech_es_qwen: &ws_es_qwen
+  <<: *ws_qwen_base
+  keep:
+    qa_risk_level: [clean]
+    qa_no_fatal_markup: true
+    cer:
+      max: ${data.quality_strict_qwen.ws_es.cer_max}
+      allow_missing: false
+    snr:
+      min: ${data.quality_strict_qwen.ws_es.snr_min}
+      allow_missing: true
+    dnsmos_ovr:
+      min: ${data.quality_strict_qwen.ws_es.dnsmos_ovr_min}
+      allow_missing: true
+    qwen_flag: [ok]
+    qwen_cer:
+      max: ${data.quality_strict_qwen.ws_es.qwen_cer_max}
+      allow_missing: false
+
+worldspeech_ru_qwen: &ws_ru_qwen
+  <<: *ws_qwen_base
+  keep:
+    qa_no_fatal_markup: true
+    cer:
+      max: ${data.quality_strict_qwen.ws_ru.cer_max}
+      allow_missing: false
+    snr:
+      min: ${data.quality_strict_qwen.ws_ru.snr_min}
+      allow_missing: true
+    dnsmos_ovr:
+      min: ${data.quality_strict_qwen.ws_ru.dnsmos_ovr_min}
+      allow_missing: true
+    qwen_flag: [ok]
+    qwen_cer:
+      max: ${data.quality_strict_qwen.ws_ru.qwen_cer_max}
+      allow_missing: false
+
+worldspeech_ja_qwen: &ws_ja_qwen
+  <<: *ws_qwen_base
+  keep:
+    qa_no_fatal_markup: true
+    cer:
+      max: ${data.quality_strict_qwen.ws_ja.cer_max}
+      allow_missing: false
+    snr:
+      min: ${data.quality_strict_qwen.ws_ja.snr_min}
+      allow_missing: true
+    dnsmos_ovr:
+      min: ${data.quality_strict_qwen.ws_ja.dnsmos_ovr_min}
+      allow_missing: true
+    qwen_flag: [ok]
+    qwen_cer:
+      max: ${data.quality_strict_qwen.ws_ja.qwen_cer_max}
+      allow_missing: false
+
+worldspeech_ko_qwen: &ws_ko_qwen
+  <<: *ws_qwen_base
+  keep:
+    qa_no_fatal_markup: true
+    cer:
+      max: ${data.quality_strict_qwen.ws_ko.cer_max}
+      allow_missing: false
+    snr:
+      min: ${data.quality_strict_qwen.ws_ko.snr_min}
+      allow_missing: true
+    dnsmos_ovr:
+      min: ${data.quality_strict_qwen.ws_ko.dnsmos_ovr_min}
+      allow_missing: true
+    qwen_flag: [ok]
+    qwen_cer:
+      max: ${data.quality_strict_qwen.ws_ko.qwen_cer_max}
+      allow_missing: false
+
+commonvoice_source: &cv_strict
+  group: cv
+  columns: {caption: resp, duration: duration}
+  holdout_ppm: 2000
+  keep:
+    loudness_flag: ${data.quality_strict.cv.loudness_flag}
+    bw_flag: ${data.quality_strict.cv.bw_flag}
+
+cot_tts_ref_emo: &cot_tts_ref_emo
+  group: cot_tts
+  columns:
+    caption: resp
+    duration: src_duration
+    ref_audio: ref_path
+    ref_duration: ref_duration
+    ref_start: ref_start
+    ref_end: ref_end
+    caption_emo: resp_emo
+    caption_emo_style: resp_emo_style
+  holdout_ppm: 500
+
+flash_ref_base: &flash_ref_base
+  group: flash20
+  holdout_ppm: 2000
+  columns:
+    caption: resp
+    duration: duration
+    ref_audio: ref_path
+    ref_duration: ref_duration
+
+data:
+  quality_strict_qwen:
+    ws_en:  {cer_max: 0.10, snr_min: 10, dnsmos_ovr_min: 2.8, qwen_cer_max: 0.12}
+    ws_fr:  {cer_max: 0.12, snr_min: 10, dnsmos_ovr_min: 2.7, qwen_cer_max: 0.15}
+    ws_es:  {cer_max: 0.15, snr_min: 6,  dnsmos_ovr_min: 2.6, qwen_cer_max: 0.15}
+    ws_de:  {cer_max: 0.15, snr_min: 5,  dnsmos_ovr_min: 2.5, qwen_cer_max: 0.20}
+    ws_ar:  {cer_max: 0.45, snr_min: 5,  dnsmos_ovr_min: 2.5, qwen_cer_max: 0.22}
+    ws_ru:  {cer_max: 0.45, snr_min: 5,  dnsmos_ovr_min: 2.5, qwen_cer_max: 0.20}
+    ws_zh:  {cer_max: 0.45, snr_min: 5,  dnsmos_ovr_min: 2.3, qwen_cer_max: 0.18}
+    ws_yue: {cer_max: 0.45, snr_min: 5,  dnsmos_ovr_min: 2.3, qwen_cer_max: 0.25}
+    ws_ja:  {cer_max: 0.45, snr_min: 5,  dnsmos_ovr_min: 2.3, qwen_cer_max: 0.22}
+    ws_ko:  {cer_max: 0.45, snr_min: 5,  dnsmos_ovr_min: 2.3, qwen_cer_max: 0.20}
+
+  quality_strict:
+    music:
+      bw_flag: [ok, likely_22k, likely_16k, hf_limited, inflated]
+      loudness_flag: [normal, quiet, loud]
+    audioset:
+      bw_flag: [ok, likely_22k, likely_16k, hf_limited, inflated]
+      loudness_flag: [normal, quiet, loud]
+    hifitts2:
+      wer_max: 0.05
+      bandwidth_min: 16000
+      speaker_count: 1
+    zhizhou:
+      bw_flag: [ok]
+      loudness_flag: [normal, quiet, loud]
+      cer_max: 0.10
+      dnsmos_min: 2.5
+    cv:
+      loudness_flag: [normal, quiet, loud]
+      bw_flag: [ok, likely_22k, likely_16k, hf_limited, inflated]
+    cot_zh:
+      language: Chinese
+      cer_max: 0.05
+      rate_min: 2.0
+      rate_max: 8.0
+      loudness_min: -35.0
+      active_ratio_min: 0.72
+    cot_en:
+      language: English
+      cer_max: 0.05
+      rate_min: 1.0
+      rate_max: 5.5
+      loudness_min: -35.0
+      active_ratio_min: 0.68
+    flash20:
+      bw_flag: [ok]
+      loudness_flag: [normal, quiet, loud]
+      asr_dist_max: 0.10
+    flash20_yue:
+      asr_dist_max: 0.20
+
+  # Explicit weights sum cleanly to 10,000,000 (100,000 = 1.0%) with language_balance disabled.
+  sources:
+    # ================================================================ 1. Music Ref (11.0%)
+    - name: music_ref
+      task: music
+      min_seconds: 4
+      max_records: 2000000
+      sample_reverse: true
+      weight: 1100000
+      fit: crop
+      columns:
+        caption: resp_new
+        duration: duration
+        ref_audio: ref_path
+        ref_duration: ref_duration
+      keep:
+        bw_flag: ${data.quality_strict.music.bw_flag}
+        loudness_flag: ${data.quality_strict.music.loudness_flag}
+      paths:
+        - ${paths.output_root}/data/ref_emo_v6/music_ref.jsonl
+
+    # ================================================================ 2. SFX Ref + Anchor (9.0%)
+    - name: freesound_ref
+      task: sfx
+      min_seconds: 4
+      max_records: 500000
+      weight: 750000
+      columns:
+        caption: resp
+        duration: audio_duration
+        ref_audio: ref_path
+        ref_duration: ref_duration
+      paths:
+        - ${paths.output_root}/data/ref_emo_v6/freesound_ref.jsonl
+    - name: audioset
+      task: sfx
+      min_seconds: 4
+      max_records: 500000
+      weight: 150000
+      keep:
+        bw_flag: ${data.quality_strict.audioset.bw_flag}
+        loudness_flag: ${data.quality_strict.audioset.loudness_flag}
+      paths:
+        - ${paths.data_root}/AudioSet/audioset_unbaltrain.jsonl
+
+    # ================================================================ 3. Speech EN Ref + Emo (28.0%)
+    - name: hifitts2_ref
+      task: speech_en
+      max_records: 3000000
+      sample_reverse: true
+      weight: 1200000
+      columns:
+        caption: resp
+        duration: duration
+        ref_audio: ref_path
+        ref_duration: ref_duration
+      keep:
+        wer:
+          max: ${data.quality_strict.hifitts2.wer_max}
+          allow_missing: false
+        bandwidth:
+          min: ${data.quality_strict.hifitts2.bandwidth_min}
+          allow_missing: false
+        speaker_count: ${data.quality_strict.hifitts2.speaker_count}
+      paths:
+        - ${paths.ref_emo_jsonl}/hifitts2_ref.jsonl
+    - name: cv_en_ref
+      group: cv
+      task: speech_en
+      weight: 1000000
+      holdout_ppm: 2000
+      columns:
+        caption: resp
+        duration: duration
+        ref_audio: ref_path
+        ref_duration: ref_duration
+      keep:
+        loudness_flag: ${data.quality_strict.cv.loudness_flag}
+        bw_flag: ${data.quality_strict.cv.bw_flag}
+        effective_loudness_lufs:
+          min: -32.0
+          max: -16.0
+          allow_missing: false
+      paths:
+        - ${paths.output_root}/data/ref_emo_v6/cv_en_ref.jsonl
+    - <<: *cot_tts_ref_emo
+      name: cot_en_ref_emo_pure
+      task: speech_en
+      weight: 600000
+      keep:
+        language: ${data.quality_strict.cot_en.language}
+        qwen_asr_check.cer:
+          max: ${data.quality_strict.cot_en.cer_max}
+          allow_missing: false
+        speaking_rate:
+          min: ${data.quality_strict.cot_en.rate_min}
+          max: ${data.quality_strict.cot_en.rate_max}
+          allow_missing: false
+        loudness:
+          min: ${data.quality_strict.cot_en.loudness_min}
+          allow_missing: false
+        active_duration/src_duration:
+          min: ${data.quality_strict.cot_en.active_ratio_min}
+          allow_missing: false
+      paths: ["${paths.output_root}/data/ref_emo_v6/cot_en_pure.jsonl"]
+
+    # ================================================================ 4. Speech ZH Ref + Emo (28.0%)
+    - name: zhizhou_ref
+      task: speech_zh
+      max_records: 4500000
+      weight: 1350000
+      columns:
+        caption: resp
+        duration: duration
+        ref_audio: ref_path
+        ref_duration: ref_duration
+      keep:
+        bw_flag: ${data.quality_strict.zhizhou.bw_flag}
+        loudness_flag: ${data.quality_strict.zhizhou.loudness_flag}
+        cer:
+          max: ${data.quality_strict.zhizhou.cer_max}
+          allow_missing: false
+        dnsmos:
+          min: ${data.quality_strict.zhizhou.dnsmos_min}
+          allow_missing: false
+      paths:
+        - ${paths.ref_emo_jsonl}/zhizhou_ref.jsonl
+    - <<: *flash_ref_base
+      name: flash20_zh_ref
+      task: speech_zh
+      weight: 700000
+      keep:
+        bw_flag: ${data.quality_strict.flash20.bw_flag}
+        asr_dist:
+          max: ${data.quality_strict.flash20.asr_dist_max}
+          allow_missing: true
+        effective_loudness_lufs:
+          min: -32.0
+          max: -14.0
+          allow_missing: true
+        dnsmos_ovr:
+          min: 2.60
+          allow_missing: false
+        ref_sim:
+          min: 0.68
+          allow_missing: false
+      paths:
+        - ${paths.output_root}/data/ref_emo_v7/flash_ref/flash20_zh_ref.jsonl
+    - <<: *cot_tts_ref_emo
+      name: cot_zh_ref_emo_pure
+      task: speech_zh
+      weight: 750000
+      keep:
+        language: ${data.quality_strict.cot_zh.language}
+        qwen_asr_check.cer:
+          max: ${data.quality_strict.cot_zh.cer_max}
+          allow_missing: false
+        speaking_rate:
+          min: ${data.quality_strict.cot_zh.rate_min}
+          max: ${data.quality_strict.cot_zh.rate_max}
+          allow_missing: false
+        loudness:
+          min: ${data.quality_strict.cot_zh.loudness_min}
+          allow_missing: false
+        active_duration/src_duration:
+          min: ${data.quality_strict.cot_zh.active_ratio_min}
+          allow_missing: false
+      paths: ["${paths.output_root}/data/ref_emo_v6/cot_zh_pure.jsonl"]
+
+    # ================================================================ 5. New Multilingual Flash20 Ref (15.8%)
+    - <<: *flash_ref_base
+      name: flash20_ko_ref
+      task: speech_ko
+      weight: 650000
+      keep:
+        bw_flag: ${data.quality_strict.flash20.bw_flag}
+        asr_dist:
+          max: ${data.quality_strict.flash20.asr_dist_max}
+          allow_missing: true
+        effective_loudness_lufs:
+          min: -32.0
+          max: -14.0
+          allow_missing: true
+        # Gold acoustic tier from 712h KO pool (~576h / ~315k clips retained)
+        dnsmos_ovr:
+          min: 2.85
+          allow_missing: false
+        ref_sim:
+          min: 0.68
+          allow_missing: false
+      paths:
+        - ${paths.output_root}/data/ref_emo_v7/flash_ref/flash20_ko_ref.jsonl
+    - <<: *flash_ref_base
+      name: flash20_ar_ref
+      task: speech_ar
+      weight: 550000
+      keep:
+        bw_flag: ${data.quality_strict.flash20.bw_flag}
+        asr_dist:
+          max: ${data.quality_strict.flash20.asr_dist_max}
+          allow_missing: true
+        effective_loudness_lufs:
+          min: -32.0
+          max: -14.0
+          allow_missing: true
+        # High-purity tier from 364h AR pool (~311h / ~166k clips retained)
+        dnsmos_ovr:
+          min: 2.80
+          allow_missing: false
+        ref_sim:
+          min: 0.68
+          allow_missing: false
+      paths:
+        - ${paths.output_root}/data/ref_emo_v7/flash_ref/flash20_ar_ref.jsonl
+    - <<: *flash_ref_base
+      name: flash20_ja_ref
+      task: speech_ja
+      weight: 350000
+      keep:
+        bw_flag: ${data.quality_strict.flash20.bw_flag}
+        asr_dist:
+          max: ${data.quality_strict.flash20.asr_dist_max}
+          allow_missing: true
+        effective_loudness_lufs:
+          min: -32.0
+          max: -14.0
+          allow_missing: true
+        dnsmos_ovr:
+          min: 2.60
+          allow_missing: false
+        ref_sim:
+          min: 0.68
+          allow_missing: false
+      paths:
+        - ${paths.output_root}/data/ref_emo_v7/flash_ref/flash20_ja_ref.jsonl
+    - <<: *flash_ref_base
+      name: flash20_yue_ref
+      task: speech_yue
+      weight: 30000
+      keep:
+        bw_flag: ${data.quality_strict.flash20.bw_flag}
+        asr_dist:
+          max: ${data.quality_strict.flash20_yue.asr_dist_max}
+          allow_missing: true
+        effective_loudness_lufs:
+          min: -32.0
+          max: -14.0
+          allow_missing: true
+        dnsmos_ovr:
+          min: 2.60
+          allow_missing: false
+        ref_sim:
+          min: 0.68
+          allow_missing: false
+      paths:
+        - ${paths.output_root}/data/ref_emo_v7/flash_ref/flash20_yue_ref.jsonl
+
+    # ================================================================ 6. Light Anti-Forgetting Anchors (8.2%)
+    - {<<: *ws_en_qwen,    name: ws_en_us,    task: speech_en,  weight: 60000,  paths: ["${paths.qa_sidecar_root}/en_us"]}
+    - name: zhizhou_yue
+      task: speech_yue
+      weight: 90000
+      holdout_ppm: 2000
+      columns: {caption: resp, duration: duration}
+      keep:
+        bw_flag: ${data.quality_strict.zhizhou.bw_flag}
+        loudness_flag: ${data.quality_strict.zhizhou.loudness_flag}
+        dnsmos:
+          min: ${data.quality_strict.zhizhou.dnsmos_min}
+          allow_missing: false
+      paths:
+        - ${paths.data_root}/zhizhou_soul/manifest_16khz.v2_cantonese_qwen3.jsonl
+    - {<<: *ws_ja_qwen,    name: ws_ja_jp,    task: speech_ja,  weight: 70000,  paths: ["${paths.qa_sidecar_root}/ja_jp"]}
+    - {<<: *ws_ko_qwen,    name: ws_ko_kr,    task: speech_ko,  weight: 70000,  paths: ["${paths.qa_sidecar_root}/ko_kr"]}
+    - {<<: *ws_es_qwen,    name: ws_es_es,    task: speech_es,  weight: 80000,  paths: ["${paths.qa_sidecar_root}/es_es"]}
+    - {<<: *cv_strict,     name: cv_es,       task: speech_es,  max_records: 300000, sample_reverse: true, weight: 80000, paths: ["${paths.commonvoice_jsonl}/commonvoice_es_26.0.resp.jsonl"]}
+    - {<<: *ws_fr_qwen,    name: ws_ca_fr,    task: speech_fr,  weight: 80000,  paths: ["${paths.qa_sidecar_root}/ca_fr"]}
+    - {<<: *cv_strict,     name: cv_fr,       task: speech_fr,  max_records: 300000, sample_reverse: true, weight: 80000, paths: ["${paths.commonvoice_jsonl}/commonvoice_fr_26.0.resp.jsonl"]}
+    - {<<: *cv_strict,     name: cv_de,       task: speech_de,  max_records: 300000, sample_reverse: true, weight: 100000, paths: ["${paths.commonvoice_jsonl}/commonvoice_de_26.0.resp.jsonl"]}
+    - {<<: *ws_ru_qwen,    name: ws_ru_ru,    task: speech_ru,  weight: 60000,  paths: ["${paths.qa_sidecar_root}/ru_ru"]}
+    - {<<: *cv_strict,     name: cv_it,       task: speech_it,  weight: 50000,  paths: ["${paths.commonvoice_jsonl}/commonvoice_it_26.0.resp.jsonl"]}

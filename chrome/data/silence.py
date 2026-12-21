@@ -37,6 +37,7 @@ class SilencePad:
     placement: tuple[float, float, float] = (0.7, 0.15, 0.15)
     onset_seconds: tuple[float, float] = (0.0, 0.7)
     fade_ms: float = 20.0
+    pad_prob: float = 0.0
 
     @classmethod
     def from_config(cls, cfg, tasks: Sequence[str], rows_per_second: int) -> "SilencePad | None":
@@ -59,6 +60,7 @@ class SilencePad:
             placement=(float(place.get("after", 0.7)), float(place.get("before", 0.15)), float(place.get("both", 0.15))),
             onset_seconds=(float(onset[0]), float(onset[1])),
             fade_ms=float(pad.get("fade_ms", 20.0)),
+            pad_prob=float(pad.get("pad_prob", 0.0)),
         )
         spec.validate()
         return spec
@@ -66,6 +68,8 @@ class SilencePad:
     def validate(self) -> None:
         if not 0.0 <= self.max_fill <= 1.0:
             raise ValueError(f"silence_pad.max_fill must be in [0, 1], got {self.max_fill}")
+        if not 0.0 <= self.pad_prob <= 1.0:
+            raise ValueError(f"silence_pad.pad_prob must be in [0, 1], got {self.pad_prob}")
         if not 1 <= self.min_extra_seconds <= self.max_extra_seconds:
             raise ValueError("silence_pad needs 1 <= min_extra_seconds <= max_extra_seconds")
         if self.max_ratio <= 1.0:
@@ -81,14 +85,28 @@ class SilencePad:
         cap = min(self.max_extra_seconds, int(seconds * (self.max_ratio - 1.0) + 1e-6), self.max_seconds - seconds)
         return cap if cap >= self.min_extra_seconds else 0
 
+    def sample_extra(self, source: int, seconds: int, sample_seed: int, max_budget_seconds: int | None = None) -> int:
+        """Deterministically sample explicit trailing/silence pad seconds with probability ``pad_prob``."""
+        if self.pad_prob <= 0.0 or source not in self.eligible:
+            return 0
+        cap = self.cap(seconds)
+        if max_budget_seconds is not None:
+            cap = min(cap, max_budget_seconds)
+        if cap < self.min_extra_seconds:
+            return 0
+        rng = random.Random(sample_seed ^ PAD_TAG)
+        if rng.random() >= self.pad_prob:
+            return 0
+        return rng.randint(self.min_extra_seconds, cap)
+
     def extras(self, batch: Sequence[tuple[int, int, int]], seconds: Sequence[np.ndarray | None], spare: int,
-               seed: int) -> list[int]:
-        """Extra seconds per item of a closed batch, within ``max_fill`` of its ``spare`` rows."""
-        extra = [0] * len(batch)
+               seed: int, preassigned: Sequence[int] | None = None) -> list[int]:
+        """Extra seconds per item of a closed batch, combining ``preassigned`` with ``spare`` rows."""
+        extra = list(preassigned) if preassigned is not None else [0] * len(batch)
         budget = int(spare * self.max_fill) // self.rows_per_second
         if budget < self.min_extra_seconds:
             return extra
-        candidates = [i for i, (source, _, _) in enumerate(batch) if source in self.eligible]
+        candidates = [i for i, (source, _, _) in enumerate(batch) if source in self.eligible and extra[i] == 0]
         rng = random.Random(seed)
         rng.shuffle(candidates)
         for i in candidates:
@@ -131,6 +149,8 @@ class SilencePad:
 def describe(pad: SilencePad | None, names: Sequence[str]) -> str:
     if pad is None:
         return "silence_pad off"
+    prob_part = f", explicit_p={pad.pad_prob:.0%}" if pad.pad_prob > 0 else ""
     return (f"silence_pad on for {len(pad.eligible)}/{len(names)} sources (+{pad.min_extra_seconds}–"
-            f"{pad.max_extra_seconds} s, ≤ ×{pad.max_ratio}, ≤ {pad.max_fill:.0%} of spare rows, "
-            f"after/before/both {'/'.join(f'{w:g}' for w in pad.placement)})")
+            f"{pad.max_extra_seconds} s, ≤ ×{pad.max_ratio}{prob_part}, ≤ {pad.max_fill:.0%} of spare rows, "
+            f"after/before/both {'/'.join(f'{w:g}' for w in pad.placement)}, "
+            f"onset {pad.onset_seconds[0]:g}–{pad.onset_seconds[1]:g}s)")

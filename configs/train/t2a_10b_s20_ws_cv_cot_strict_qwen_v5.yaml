@@ -1,0 +1,73 @@
+# 10B T2A at 20 s (Qwen3-ASR verified WorldSpeech + Flash v5 superset + Zhizhou Soul v2),
+# continued from the strongest 10B EMA checkpoint (`v4` step_0005000, Macro-13 2.135%, Minor-6 2.820%).
+#
+# Key upgrades over v4:
+#   - Flash v5 superset: Arabic HQ +73% (340k -> 587k, +386h to 1,002h total), Cantonese bw_ok relaxed
+#     to `asr_dist<=0.20` (~10k clean rows) + upsampled Cantonese (~6% share); ko/ja/zh reuse v4 bit-for-bit.
+#   - Minor-language ceiling focus (especially Japanese): `language_balance.alpha: 0.5`, `max_epochs: 10`
+#     over 30k steps, `flash20_ja` weight raised to 1,000,000 (~10% Japanese share), while trimming
+#     high-resource zh / en / es sampling weights without invalidating any existing index.
+#   - Refined continuation schedule: `lr: 2.0e-5`, `warmup_steps: 1000`, `max_steps: 30000` cosine to `2.0e-6`
+#     (reaches the golden 1.5e-5 -> 5e-6 cooldown sweet spot cleanly without late-stage final_scale drift),
+#     `ema_decay: 0.9995` (tau = 2k steps, 5x faster adaptation than 0.9999), `seed: 2029`.
+#   - Isolated index directory (`outputs/data/index_s20_strict_qwen_v5`) leaving all v1/v2/v3/v4 runs untouched.
+#
+# Output: outputs/train/t2a_10b_s20_ws_cv_cot_strict_qwen_v5/<YYYYMMDD_HHMMSS>/
+#
+# Executable commands:
+#   # 1) Prepare Flash v5 Arabic (hq) & Cantonese (train_bw_ok) Chrome manifests
+#   bash scripts/data/prepare_flash20.sh \
+#     --src /mnt/data04/480634/728342682@qq.com/1_CODE/FILTER/AudioFilter/outputs/merged_flash_clean_v5/hq \
+#     --out outputs/data/flash_v5_chrome --languages Arabic
+#   bash scripts/data/prepare_flash20.sh \
+#     --src /mnt/data04/480634/728342682@qq.com/1_CODE/FILTER/AudioFilter/outputs/merged_flash_clean_v5/train_bw_ok \
+#     --out outputs/data/flash_v5_chrome --languages Cantonese
+#
+#   # 2) Build Arrow indexes into outputs/data/index_s20_strict_qwen_v5 (only flash20_ar & flash20_yue rebuild)
+#   bash scripts/data/build_index.sh --config configs/train/t2a_10b_s20_ws_cv_cot_strict_qwen_v5.yaml data.build.workers=64
+#
+#   # 3) Inspect mixture rows, hours, drops, and language shares
+#   bash scripts/data/inspect_data.sh --config configs/train/t2a_10b_s20_ws_cv_cot_strict_qwen_v5.yaml inspect.world_size=8 inspect.grad_accum=2 inspect.steps=30000
+#
+#   # 4) Incrementally pre-cache newly added Flash v5 Arabic & Cantonese text embeddings (Pod 8 GPUs)
+#   GPUS=0,1,2,3,4,5,6,7 bash scripts/text/cache_text_multi.sh configs/train/t2a_10b_s20_ws_cv_cot_strict_qwen_v5.yaml text_cache.stats_captions=0 text_cache.batch=256
+#
+#   # 5) Dry-run smoke check & full 30k training (Pod 8 GPUs)
+#   bash scripts/train/train_t2a.sh configs/train/t2a_10b_s20_ws_cv_cot_strict_qwen_v5.yaml data.loader.subset=100 train.max_steps=20 train.run_name=t2a_10b_s20_ws_cv_cot_strict_qwen_v5_dry
+#   bash scripts/train/train_t2a.sh configs/train/t2a_10b_s20_ws_cv_cot_strict_qwen_v5.yaml
+#   bash scripts/train/tensorboard.sh outputs/train/t2a_10b_s20_ws_cv_cot_strict_qwen_v5
+_base_: [t2a_10b_s20_ws_cv_cot_strict.yaml, ../data/sources_t2a_ws_cv_cot_strict_qwen_v5.yaml]
+
+train:
+  run_name: t2a_10b_s20_ws_cv_cot_strict_qwen_v5
+  # Strongest 10B EMA checkpoint (v4 step_0005000: Macro-13 2.135%, Minor-6 2.820%, healthy final_scale_t0 ~82).
+  init_from: ${paths.output_root}/train/t2a_10b_s20_ws_cv_cot_strict_qwen_v4/20261201_102454/checkpoints/step_0005000
+  init_weights: ema
+  seed: 2029
+  grad_accum: 2
+  # Smoother peak LR + 30k cosine cooldown into the golden 1.5e-5 -> 2e-6 fine-tuning zone.
+  lr: 2.0e-5
+  lr_schedule: cosine
+  min_lr_ratio: 0.1
+  warmup_steps: 1000
+  max_steps: 30000
+  # Medium-horizon EMA (tau = 2k steps) for 5x faster adaptation while keeping batch noise smooth.
+  ema_decay: 0.9995
+  ckpt_every: 1000
+  keep_ckpts: 1
+  keep_every: 5000
+
+data:
+  index_root: ${paths.output_root}/data/index_s20_strict_qwen_v5
+  source_defaults:
+    # Matches index_s20_strict_qwen_v4 so all 57 unchanged sources share identical fingerprints & text cache.
+    sample_seed: 3
+  loader:
+    silence_pad:
+      enabled: true
+    language_balance:
+      enabled: true
+      alpha: 0.5
+      max_epochs: 10
+  val:
+    max_total_clips: 2560

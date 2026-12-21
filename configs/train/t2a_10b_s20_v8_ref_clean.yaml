@@ -1,0 +1,101 @@
+# 10B Stage-2 v8 CLEAN NON-SPEECH + MULTILINGUAL ALL-MODAL Ref T2A.
+#
+# Warm-started from v7 step_0007000 EMA (`t2a_10b_s20_v7_ref_multilang/20261209_072818/checkpoints/step_0007000`,
+# Seed-TTS-Eval ref_rate: EN WER 1.26% / SIM 74.3%, ZH CER 2.55% / SIM 80.6%).
+#
+# Key upgrades over v7 (`t2a_10b_s20_v7_ref_multilang.yaml`):
+#   1. Clean non-speech Ref pools (`music_ref_v8` 2.34M clean pairs, `freesound_ref_v8` 137k high-evolution pairs):
+#      eliminates 208k stationary near-duplicate SFX copy pairs (shortcut learning) and 1.24M cross-movement
+#      music compilation bleed pairs.
+#   2. Rebalances SFX to 5.5% Ref (`freesound_ref_v8`) + 3.5% Text-Only (`audioset`) to strengthen text event
+#      following (e.g., distant thunder, foreground events) under Ref conditioning.
+#   3. Lowers `non_speech_short_caption_p` from 0.50 -> 0.20 so 80% of non-speech Ref samples retain full
+#      fine-grained multi-event descriptions, and shifts 4-way dropout to `0.58/0.22/0.10/0.10` (~60.0% effective
+#      ref exposure, stronger text adherence across speech and non-speech).
+#   4. Smooth late-stage annealing from v7 7k (`lr=8.0e-6`, `warmup=300`, `max_steps=10000`, `keep_every=2000`)
+#      preserving v7's speech SOTA and gentle tail-biased `silence_pad`.
+#
+# Output: outputs/train/t2a_10b_s20_v8_ref_clean/<YYYYMMDD_HHMMSS>/{config.yaml, log.jsonl, tb/, checkpoints/, samples/}
+#
+# Executable commands:
+#   # 1. Build indexes ONLY for `freesound_ref_v8` and `music_ref_v8` (all 22 speech/anchor indexes reused)
+#   bash scripts/data/build_index.sh --config configs/train/t2a_10b_s20_v8_ref_clean.yaml data.build.workers=64
+#   # 2. Verify mixture, effective ref exposure, and epoch counts over 10k steps
+#   bash scripts/data/inspect_data.sh --config configs/train/t2a_10b_s20_v8_ref_clean.yaml inspect.world_size=8 inspect.grad_accum=2 inspect.steps=10000
+#   # 3. 20-step smoke test on pod
+#   bash scripts/train/train_t2a.sh configs/train/t2a_10b_s20_v8_ref_clean.yaml data.loader.subset=200 train.max_steps=20 train.val_every=10 train.preview_every=20 train.ckpt_every=20 train.run_name=t2a_10b_s20_v8_ref_clean_dry
+#   # 4. Full 10B Stage-2 v8 training warm-started from v7 step_0007000 EMA (8x GPU)
+#   bash scripts/train/train_t2a.sh configs/train/t2a_10b_s20_v8_ref_clean.yaml
+#   # 5. Live TensorBoard
+#   bash scripts/train/tensorboard.sh outputs/train/t2a_10b_s20_v8_ref_clean
+_base_: [t2a_10b_s20_ref_emo.yaml, ../data/sources_t2a_v8_ref_clean.yaml]
+
+train:
+  run_name: t2a_10b_s20_v8_ref_clean
+  init_from: ${paths.output_root}/train/t2a_10b_s20_v7_ref_multilang/20261209_072818/checkpoints/step_0007000
+  init_weights: ema
+  seed: 2088
+  grad_accum: 2
+  # Seamless continuation from v7 step 7k (where cosine lr was ~7.4e-6 and mod/final_scale_t0 ~191).
+  lr: 8.0e-6
+  lr_schedule: cosine
+  min_lr_ratio: 0.1
+  warmup_steps: 300
+  max_steps: 10000
+  ema_decay: 0.9995
+  ckpt_every: 1000
+  keep_ckpts: 1
+  keep_every: 2000
+
+data:
+  index_root: ${paths.output_root}/data/index_s20_strict_qwen_v5
+  loader:
+    silence_pad:
+      enabled: true
+      # Preserves v7's proven gentle tail-biased padding (ZH lead>=0.8s dropped from 20.1% -> 5.7%).
+      pad_prob: 0.15
+      min_extra_seconds: 1
+      max_extra_seconds: 3
+      max_ratio: 1.6
+      max_fill: 1.0
+      placement:
+        after: 0.85
+        before: 0.05
+        both: 0.10
+      onset_seconds: [0.05, 0.30]
+      fade_ms: 20.0
+    # Disabled: explicit weights in `sources_t2a_v8_ref_clean.yaml` sum to 10,000,000.
+    language_balance:
+      enabled: false
+    ref_audio:
+      enabled: true
+      min_seconds: 3
+      max_seconds: 6
+      # 88.3% Ref-source weight * (0.58 + 0.10) = 60.0% effective ref exposure; 22% text-only strengthens
+      # fine-grained text adherence on both SFX/Music and fluent speech coarticulation.
+      p_both: 0.58
+      p_text_only: 0.22
+      p_ref_only: 0.10
+      p_drop_both: 0.10
+      attr_tag_drop_p: 0.50
+      # Lowered from 0.50 -> 0.20 so 80% of clean non-speech Ref samples keep full multi-event captions.
+      non_speech_short_caption_p: 0.20
+    emotion_caption:
+      enabled: true
+      p_plain: 0.05
+      p_coarse: 0.50
+      p_style: 0.45
+
+preview:
+  set: configs/eval/preview_set_v7_ref_multilang.json
+  ab_no_ref: true
+  cfg_scale: 2.0
+  cfg_ref: 3.0
+  cfg_scale_no_ref: 3.5
+  cfg_mode: ref_over_text
+
+infer:
+  cfg_scale: 2.0
+  cfg_ref: 3.0
+  cfg_scale_no_ref: 3.5
+  cfg_mode: ref_over_text

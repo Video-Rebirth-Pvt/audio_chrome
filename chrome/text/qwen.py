@@ -18,6 +18,7 @@ from pathlib import Path
 
 import torch
 
+from chrome.paths import canonical_path_key, resolve_path
 from chrome.text.base import TextEncoder, register_text_encoder
 
 _PREFIX = "model.language_model."
@@ -43,7 +44,7 @@ class Qwen3VLTextEncoder(TextEncoder):
         from transformers import Qwen3VLTextConfig
         from transformers.models.qwen3_vl.modeling_qwen3_vl import Qwen3VLTextModel, Qwen3VLTextRotaryEmbedding
 
-        self.path = Path(path)
+        self.path = resolve_path(path)
         self.num_layers = int(num_layers)
         self.dtype = getattr(torch, dtype)
         self.batch_tokens = int(batch_tokens)
@@ -61,7 +62,7 @@ class Qwen3VLTextEncoder(TextEncoder):
             model = Qwen3VLTextModel(config)
         model.norm = torch.nn.Identity()
         model.load_state_dict(self._read_weights(), strict=True, assign=True)
-        model.rotary_emb = Qwen3VLTextRotaryEmbedding(config, device=self.device)
+        model.rotary_emb = Qwen3VLTextRotaryEmbedding(config).to(self.device)
         leftover = [n for n, t in [*model.named_parameters(), *model.named_buffers()] if t.is_meta]
         if leftover:
             raise RuntimeError(f"tensors left on meta after loading: {leftover[:5]}")
@@ -74,7 +75,9 @@ class Qwen3VLTextEncoder(TextEncoder):
 
     @staticmethod
     def describe(path: str, num_layers: int = 50, dtype: str = "bfloat16", **_) -> tuple[str, int]:
-        return f"qwen3_vl:{Path(path).resolve()}:L{int(num_layers)}:{dtype}", int(_text_config(Path(path))["hidden_size"])
+        resolved = resolve_path(path)
+        canonical = canonical_path_key(resolved.resolve())
+        return f"qwen3_vl:{canonical}:L{int(num_layers)}:{dtype}", int(_text_config(resolved)["hidden_size"])
 
     @property
     def fingerprint(self) -> str:

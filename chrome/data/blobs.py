@@ -27,6 +27,8 @@ from pathlib import Path
 
 import pyarrow as pa
 
+from chrome.paths import resolve_path, resolve_path_str
+
 BLOB_SUFFIX = ".arrow"
 BLOB_VERSION = "2"
 # Row keys copied next to the audio so a sidecar can be checked against the blob row by row.
@@ -46,8 +48,8 @@ def parse_blob_ref(ref: str) -> tuple[str, int] | None:
 
 def blob_path(blobs: str | Path, parquet: str | Path) -> Path:
     """``<blobs>/<locale>/<stem>.arrow``: the parent dir keeps same-named shards of different dirs apart."""
-    parquet = Path(parquet)
-    return Path(os.path.abspath(blobs)) / parquet.parent.name / f"{parquet.stem}{BLOB_SUFFIX}"
+    parquet = resolve_path(parquet)
+    return Path(os.path.abspath(resolve_path(blobs))) / parquet.parent.name / f"{parquet.stem}{BLOB_SUFFIX}"
 
 
 def _holds_bytes(kind: pa.DataType) -> bool:
@@ -77,16 +79,17 @@ def _bytes_of(column: pa.ChunkedArray) -> pa.Array:
 
 
 def source_stamp(path: str | Path) -> dict[str, str]:
-    stat = Path(path).stat()
-    return {"source": str(path), "size": str(stat.st_size), "mtime_ns": str(stat.st_mtime_ns), "version": BLOB_VERSION}
+    resolved = resolve_path(path)
+    stat = resolved.stat()
+    return {"source": str(resolved), "size": str(stat.st_size), "mtime_ns": str(stat.st_mtime_ns), "version": BLOB_VERSION}
 
 
 def _open_blob(blob: str | Path) -> pa.Table:
-    return pa.ipc.open_file(pa.memory_map(str(blob))).read_all()
+    return pa.ipc.open_file(pa.memory_map(resolve_path_str(blob))).read_all()
 
 
 def blob_is_current(parquet: str | Path, blob: str | Path) -> bool:
-    blob = Path(blob)
+    blob = resolve_path(blob)
     if not blob.is_file():
         return False
     try:
@@ -111,7 +114,8 @@ def check_blob(parquet: str | Path, blob: str | Path, rows: int) -> None:
 
 def check_blob_rows(blob: str | Path, rows: int, first: int = 0, keys: dict[str, list] | None = None) -> None:
     """Sidecar manifest: the blob holds exactly ``rows`` clips and its row keys from ``first`` equal ``keys``."""
-    if not Path(blob).is_file():
+    blob = resolve_path(blob)
+    if not blob.is_file():
         raise FileNotFoundError(f"no {blob}; run: bash scripts/data/migrate_audio.sh")
     table = _open_blob(blob)
     if table.num_rows != rows:
@@ -156,7 +160,8 @@ def check_sidecar(blob: str | Path, sidecar: str | Path) -> int:
     """Before a parquet is deleted: its sidecar exists, has the same rows and the same row keys as the blob."""
     import pyarrow.parquet as pq
 
-    if not Path(sidecar).is_file():
+    sidecar = resolve_path(sidecar)
+    if not sidecar.is_file():
         raise FileNotFoundError(f"no sidecar {sidecar}")
     handle = pq.ParquetFile(sidecar)
     key = key_column(_open_blob(blob).column_names)
@@ -183,6 +188,8 @@ def repack_file(job: tuple[str, str, bool]) -> dict:
     import pyarrow.parquet as pq
 
     parquet, blob, force = job
+    parquet = resolve_path_str(parquet)
+    blob = resolve_path_str(blob)
     started = time.monotonic()
     if not force and blob_is_current(parquet, blob):
         return {"file": parquet, "skipped": True, "rows": 0, "bytes": 0, "seconds": 0.0}
@@ -250,7 +257,9 @@ def migrate_file(job: dict) -> dict:
     """
     import pyarrow.parquet as pq
 
-    parquet, blob, sidecar = job["parquet"], job["blob"], job["sidecar"]
+    parquet = resolve_path_str(job["parquet"])
+    blob = resolve_path_str(job["blob"])
+    sidecar = resolve_path_str(job["sidecar"]) if job["sidecar"] else None
     result = {"file": parquet, "blob": blob, "repacked": False, "deleted": False, "no_audio": False,
               "rows": 0, "null_rows": 0, "bytes": 0}
     try:
@@ -360,7 +369,7 @@ def read_blob(ref: str) -> bytes:
     if parsed is None:
         raise ValueError(f"not a blob ref: {ref}")
     file, row = parsed
-    column = _FILES.column(file)
+    column = _FILES.column(resolve_path_str(file))
     if not 0 <= row < len(column):
         raise IndexError(f"{ref}: row out of range (file has {len(column)})")
     return column[row].as_py()

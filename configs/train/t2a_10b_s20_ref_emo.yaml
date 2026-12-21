@@ -1,0 +1,99 @@
+# 10B Stage-2 T2A with Emotion Control + Zero-Shot Voice Cloning (built on v5 cleaned data + v4 step_0005000 EMA).
+#
+# Zero new DiT parameters: clean reference audio latents are injected as an in-context audio segment
+# on the negative time axis (`t in [-R, -1]`, `row_timesteps = 1.0`, masked out of flow-matching loss),
+# while target audio stays on `t in [L, L+F-1]`. Samples without reference audio pack identically to `t2a`.
+#
+# Inherits the full v5 cleaned mixture (59 sources: Qwen3-ASR verified WorldSpeech, Flash v5 superset,
+# Zhizhou Soul v2_clean & Cantonese, balanced minor languages) and reuses ALL 57 non-CoT indexes in
+# `outputs/data/index_s20_strict_qwen_v5/` with ZERO rebuild (only builds `cot_zh_ref_emo` & `cot_en_ref_emo`).
+#
+# Output: outputs/train/t2a_10b_s20_ref_emo/<YYYYMMDD_HHMMSS>/{config.yaml, log.jsonl, tb/, checkpoints/, samples/}
+#
+# Executable commands:
+#   # 1. Prepare emotion + high-active reference-audio JSONLs from CoT-TTS HQ (~1-2 min)
+#   bash scripts/data/prepare_ref_emo.sh
+#   # 2. Index only the 2 new CoT ref+emo sources (reuses all 57 existing v5 indexes)
+#   bash scripts/data/build_index.sh --config configs/train/t2a_10b_s20_ref_emo.yaml data.build.workers=64
+#   # 3. Inspect effective mixture, epochs, and token budget over the 30k horizon
+#   bash scripts/data/inspect_data.sh --config configs/train/t2a_10b_s20_ref_emo.yaml inspect.world_size=8 inspect.grad_accum=2 inspect.steps=30000
+#   # 4. 20-step smoke test on pod before full run
+#   bash scripts/train/train_t2a.sh configs/train/t2a_10b_s20_ref_emo.yaml data.loader.subset=200 train.max_steps=20 train.val_every=10 train.preview_every=20 train.ckpt_every=20 train.run_name=t2a_10b_s20_ref_emo_dry
+#   # 5. Full 10B Stage-2 training (8x GPU)
+#   bash scripts/train/train_t2a.sh configs/train/t2a_10b_s20_ref_emo.yaml
+#   # 6. Single-GPU inference with zero-shot voice cloning + decoupled CFG
+#   bash scripts/infer/infer_t2a.sh --gpu 0 --ckpt outputs/train/t2a_10b_s20_ref_emo \
+#     --text "[SPEECH]: <d>[Chinese][Mandarin][Angry] 你们到底有没有把这件事放在心上！</d>" \
+#     --ref-audio /path/to/ref_3to6s.wav --cfg 4.0 --cfg-ref 2.5 --seconds 8 --out /tmp/clone_angry.wav
+#   # 7. Batch preview inference on ref+emo preview set
+#   bash scripts/infer/infer_t2a.sh --gpu 0 --ckpt outputs/train/t2a_10b_s20_ref_emo \
+#     --prompt-file configs/eval/preview_set_ref_emo.json --cfg 4.0 --cfg-ref 2.5 --out /tmp/preview_ref_emo
+_base_: [t2a_10b_s20_ws_cv_cot_strict_qwen_v5.yaml, ../data/sources_t2a_ref_emo.yaml]
+
+layout:
+  kind: t2a_ref
+  # `negative`: ref audio occupies t in [-R, -1], text [0, L-1], target audio [L, L+F-1] (0-cost backward compat).
+  ref_pos: negative
+  ref_gap: 64
+  stereo_w:
+    kind: canvas
+    latent_h: 48
+    latent_w: 84
+
+train:
+  run_name: t2a_10b_s20_ref_emo
+  # Strongest 10B EMA checkpoint (v4 step_0005000: Macro-13 2.135%, Minor-6 2.820%, healthy final_scale_t0 ~82).
+  # Loaded via rank-0 broadcast in checkpoint.py to avoid 8x host-RAM spike.
+  init_from: ${paths.output_root}/train/t2a_10b_s20_ws_cv_cot_strict_qwen_v4/20261201_102454/checkpoints/step_0005000
+  init_weights: ema
+  seed: 2030
+  grad_accum: 2
+  # Conservative Stage-2 LR with cosine decay + medium-horizon EMA (tau=2k) for fast ref+emo adaptation
+  # while preserving v4/v5 music/SFX/multilingual fidelity.
+  lr: 2.5e-5
+  lr_schedule: cosine
+  min_lr_ratio: 0.1
+  warmup_steps: 1000
+  max_steps: 30000
+  ema_decay: 0.9995
+  ckpt_every: 1000
+  keep_ckpts: 1
+  keep_every: 5000
+
+data:
+  index_root: ${paths.output_root}/data/index_s20_strict_qwen_v5
+  loader:
+    silence_pad:
+      enabled: true
+    language_balance:
+      enabled: true
+      alpha: 0.5
+      max_epochs: 10
+    ref_audio:
+      enabled: true
+      min_seconds: 3
+      max_seconds: 6
+      # 4-way condition dropout for decoupled 3N CFG (text + ref / text-only / ref-only / uncond).
+      p_both: 0.50
+      p_text_only: 0.35
+      p_ref_only: 0.05
+      p_drop_both: 0.10
+    emotion_caption:
+      enabled: true
+      # Keep 95% of high-variance CoT clips explicitly emotion-conditioned to prevent conditional mean
+      # collapse on bare [Lang][Dialect] prompts (bare prompts are already covered by the 57 non-CoT sources).
+      p_plain: 0.05
+      p_coarse: 0.50
+      p_style: 0.45
+
+preview:
+  set: configs/eval/preview_set_ref_emo.json
+  cfg_scale: 2.5
+  # Decoupled reference-audio CFG scale (null falls back to 2N joint CFG).
+  cfg_ref: 2.5
+  cfg_mode: ref_over_text
+
+infer:
+  cfg_scale: 2.5
+  cfg_ref: 2.5
+  cfg_mode: ref_over_text

@@ -1,0 +1,68 @@
+# 10B T2A at 20 s (Qwen3-ASR verified WorldSpeech + Flash v2 HQ superset), continued from the best strict
+# EMA milestone (`outputs/train/t2a_10b_s20_ws_cv_cot_strict/milestones/step_0013000`, MiniMax 13-lang=2.512%,
+# Seed-TTS en=0.96% / zh=1.97%).
+#
+# Key upgrades over t2a_10b_s20_ws_cv_cot_strict:
+#   - WorldSpeech (30 locales): upgraded via 1:1 Qwen3-ASR sidecars (drops residual truncation/lang leakage,
+#     recalls clean scarce-language rows).
+#   - Flash multilingual HQ: upgraded to `merged_flash_clean_v2/hq` superset (ko 2.54x / 684h, ja 2.33x / 198h,
+#     ar 168h, yue 1.8h).
+#   - Stability & cooldown: lowered peak LR to 3e-5 with full 20k-step cosine decay (3e-5 -> 3e-6), faster
+#     EMA (0.9995, ~2k-step horizon), and milestone retention (`keep_every: 2000`).
+#   - Isolated index directory (`outputs/data/index_s20_strict_qwen_v2`) so all prior runs stay untouched.
+#
+# Output: outputs/train/t2a_10b_s20_ws_cv_cot_strict_qwen_v2/<YYYYMMDD_HHMMSS>/
+#
+# Executable commands:
+#   # 1) Prepare Flash v2 HQ Chrome manifests
+#   bash scripts/data/prepare_flash20.sh \
+#     --src /mnt/data04/480634/728342682@qq.com/1_CODE/FILTER/AudioFilter/outputs/merged_flash_clean_v2/hq \
+#     --out outputs/data/flash_v2_chrome
+#
+#   # 2) Build Arrow indexes into outputs/data/index_s20_strict_qwen_v2
+#   bash scripts/data/build_index.sh --config configs/train/t2a_10b_s20_ws_cv_cot_strict_qwen_v2.yaml data.build.workers=64
+#
+#   # 3) Inspect mixture rows, hours, drops, and language shares
+#   bash scripts/data/inspect_data.sh --config configs/train/t2a_10b_s20_ws_cv_cot_strict_qwen_v2.yaml inspect.world_size=8 inspect.grad_accum=2
+#
+#   # 4) Incrementally pre-cache newly added text embeddings (Pod 8 GPUs)
+#   GPUS=0,1,2,3,4,5,6,7 bash scripts/text/cache_text_multi.sh configs/train/t2a_10b_s20_ws_cv_cot_strict_qwen_v2.yaml text_cache.stats_captions=0 text_cache.batch=256
+#
+#   # 5) Dry-run smoke check & full training (Pod 8 GPUs)
+#   bash scripts/train/train_t2a.sh configs/train/t2a_10b_s20_ws_cv_cot_strict_qwen_v2.yaml data.loader.subset=100 train.max_steps=20 train.run_name=t2a_10b_s20_ws_cv_cot_strict_qwen_v2_dry
+#   bash scripts/train/train_t2a.sh configs/train/t2a_10b_s20_ws_cv_cot_strict_qwen_v2.yaml
+#   bash scripts/train/tensorboard.sh outputs/train/t2a_10b_s20_ws_cv_cot_strict_qwen_v2
+_base_: [t2a_10b_s20_ws_cv_cot_strict.yaml, ../data/sources_t2a_ws_cv_cot_strict_qwen_v2.yaml]
+
+train:
+  run_name: t2a_10b_s20_ws_cv_cot_strict_qwen_v2
+  # Best strict EMA milestone (step_0013000, MiniMax 13-lang 2.512%, Seed-TTS en 0.96% / zh 1.97%).
+  init_from: ${paths.output_root}/train/t2a_10b_s20_ws_cv_cot_strict/milestones/step_0013000
+  init_weights: ema
+  seed: 2026
+  grad_accum: 2
+  # Gentler peak LR + full cosine decay to keep t=0 AdaLN modulation & final_layer grad norm bounded.
+  lr: 3.0e-5
+  lr_schedule: cosine
+  min_lr_ratio: 0.1
+  warmup_steps: 1000
+  max_steps: 20000
+  # Faster EMA window (~2k steps) so upgraded ja/ko/ar and Qwen-verified WS gains flow into EMA promptly.
+  ema_decay: 0.9995
+  keep_ckpts: 1
+  keep_every: 2000
+
+data:
+  index_root: ${paths.output_root}/data/index_s20_strict_qwen_v2
+  source_defaults:
+    # Matches index_s20_strict_qwen so all 53 unchanged sources share identical fingerprints & text cache.
+    sample_seed: 3
+  loader:
+    silence_pad:
+      enabled: true
+    language_balance:
+      enabled: true
+      alpha: 0.6
+      max_epochs: 12
+  val:
+    max_total_clips: 2304

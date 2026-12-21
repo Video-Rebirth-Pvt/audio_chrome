@@ -37,8 +37,9 @@ import orjson
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from chrome.data.blobs import blob_path, blob_ref, check_blob_rows, null_audio_rows  # noqa: E402
+from chrome.paths import public_path, resolve_path  # noqa: E402
 
-DATA = Path("/mnt/data04/480634/public/0_DATA/1_AUDIO/SPEECH/WorldSpeech")
+DATA = public_path("0_DATA/1_AUDIO/SPEECH/WorldSpeech")
 # [<subset>-]<split>-<rest>: train-00003-c02, train-c9-00001, committee-train-00000, in_hi_rj-test-00001.
 SHARD_RE = re.compile(r"^(?:(?P<subset>.+?)-)?(?P<split>train|test)-")
 TAGS_RE = re.compile(r"^\[SPEECH\]: <d>\[(?P<language>[^\]]*)\]\[(?P<dialect>[^\]]*)\]")
@@ -121,6 +122,9 @@ def main() -> int:
     parser.add_argument("--workers", type=int, default=32)
     parser.add_argument("--decimals", type=int, default=3, help="round float fields; -1 keeps full precision")
     args = parser.parse_args()
+    args.sidecar = resolve_path(args.sidecar)
+    args.blobs = resolve_path(args.blobs)
+    args.out = resolve_path(args.out)
     decimals = None if args.decimals < 0 else args.decimals
 
     locales = args.locales or sorted(p.name for p in args.sidecar.iterdir() if p.is_dir())

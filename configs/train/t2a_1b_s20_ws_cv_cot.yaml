@@ -1,0 +1,19 @@
+# 1B T2A at 20 s: t2a_1b_s20_ws_cv plus AudioFilter clean_v1 CoT-TTS HQ (cot_zh + cot_en,
+# configs/data/sources_t2a_ws_cv_cot.yaml).
+#
+# Reuses all 51 existing indexes in outputs/data/index_s20 and shares the same cot_zh / cot_en indexes and
+# text_cache as t2a_10b_s20_ws_cv_cot.yaml.
+#
+# Output: outputs/train/t2a_1b_s20_ws_cv_cot/<YYYYMMDD_HHMMSS>/{config.yaml, log.jsonl, tb/, checkpoints/, samples/}
+#
+# Executable commands:
+#   bash scripts/data/build_index.sh --config configs/train/t2a_1b_s20_ws_cv_cot.yaml data.only=[cot_zh,cot_en] data.build.workers=32
+#   bash scripts/data/inspect_data.sh --config configs/train/t2a_1b_s20_ws_cv_cot.yaml inspect.steps=60000 inspect.world_size=8
+#   GPUS=0,1,2,3,4,5,6,7 bash scripts/text/cache_text_multi.sh configs/train/t2a_1b_s20_ws_cv_cot.yaml text_cache.stats_captions=0 text_cache.batch=256
+#   bash scripts/train/train_t2a.sh configs/train/t2a_1b_s20_ws_cv_cot.yaml data.loader.subset=100 train.max_steps=20 train.run_name=t2a_1b_s20_ws_cv_cot_dry
+#   bash scripts/train/train_t2a.sh configs/train/t2a_1b_s20_ws_cv_cot.yaml
+#   bash scripts/train/tensorboard.sh outputs/train/t2a_1b_s20_ws_cv_cot
+_base_: [t2a_1b_s20_ws_cv.yaml, ../data/sources_t2a_ws_cv_cot.yaml]
+
+train:
+  run_name: t2a_1b_s20_ws_cv_cot

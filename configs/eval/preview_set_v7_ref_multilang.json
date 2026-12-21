@@ -1,0 +1,212 @@
+[
+  {
+    "domain": "clone_ko",
+    "group": "clone_multilang",
+    "slot": 0,
+    "label": "ko clone female",
+    "target_emotion": "Neutral",
+    "caption": "[SPEECH]: <d>[Korean][Korean] 오늘 오후부터 기온이 크게 내려가겠으니 외출하실 때 따뜻한 옷을 챙기시기 바랍니다.</d>",
+    "ref_audio": "/mnt/data04/480634/public/0_DATA/1_AUDIO/LAION-Audio-300M/flash_20_voice_snippets_21/b0172/sample_428.audio.mp3",
+    "prompt_text": "좀 긍정적으로 실적이 기대되는 부분으로서 우리가 관심을 가져본다고 한다면 사실은.",
+    "duration": 6.0
+  },
+  {
+    "domain": "clone_ko",
+    "group": "clone_multilang",
+    "slot": 1,
+    "label": "ko clone male",
+    "target_emotion": "Neutral",
+    "caption": "[SPEECH]: <d>[Korean][Korean] 이번 분기 실적 발표 이후 관련 종목에 대한 시장의 관심이 빠르게 커지고 있습니다.</d>",
+    "ref_audio": "/mnt/data04/480634/public/0_DATA/1_AUDIO/LAION-Audio-300M/flash_20_voice_snippets_21/b0076/sample_92.audio.mp3",
+    "prompt_text": "이 두 분이 V.I.P. 자산운용의 공동 대표이사로서.",
+    "duration": 6.0
+  },
+  {
+    "domain": "clone_ja",
+    "group": "clone_multilang",
+    "slot": 2,
+    "label": "ja clone female",
+    "target_emotion": "Neutral",
+    "caption": "[SPEECH]: <d>[Japanese][Japanese] 本日の午後から関東地方では強い風が吹く見込みですので、外出の際はご注意ください。</d>",
+    "ref_audio": "/mnt/data04/480634/public/0_DATA/1_AUDIO/LAION-Audio-300M/flash_20_random_snippets_116/b0037/sample_121.audio.mp3",
+    "prompt_text": "短い時間ではありましたが、F.H.J.トレーンひまわりプロジェクトに。",
+    "duration": 6.0
+  },
+  {
+    "domain": "clone_ja",
+    "group": "clone_multilang",
+    "slot": 3,
+    "label": "ja clone male",
+    "target_emotion": "Neutral",
+    "caption": "[SPEECH]: <d>[Japanese][Japanese] 手続きが完了すると、受け取り用の番号が画面に表示されますので、そのままお待ちください。</d>",
+    "ref_audio": "/mnt/data04/480634/public/0_DATA/1_AUDIO/LAION-Audio-300M/flash_20_voice_snippets_64/b0071/sample_62.audio.mp3",
+    "prompt_text": "すべての入力と支払いが完了すると、空いているロッカーのナンバーが液晶画面に表示され。",
+    "duration": 6.0
+  },
+  {
+    "domain": "clone_ar",
+    "group": "clone_multilang",
+    "slot": 4,
+    "label": "ar clone male",
+    "target_emotion": "Neutral",
+    "caption": "[SPEECH]: <d>[Arabic][Arabic] أعلنت اللجنة اليوم عن افتتاح المعرض الدولي للتكنولوجيا بمشاركة واسعة من الخبراء.</d>",
+    "ref_audio": "/mnt/data04/480634/public/0_DATA/1_AUDIO/LAION-Audio-300M/flash_20_voice_snippets_56/b0082/sample_126.audio.mp3",
+    "prompt_text": "لأنه عندما تشعلون الكبريت يبقى نصف العود",
+    "duration": 6.0
+  },
+  {
+    "domain": "clone_yue",
+    "group": "clone_multilang",
+    "slot": 5,
+    "label": "yue clone male",
+    "target_emotion": "Neutral",
+    "caption": "[SPEECH]: <d>[Chinese][Cantonese] 今日天氣好清涼，放工之後不如去附近食碗雲吞麵，再慢慢行返屋企啦。</d>",
+    "ref_audio": "/mnt/data04/480634/public/0_DATA/1_AUDIO/LAION-Audio-300M/flash_20_voice_snippets_12/b0155/sample_158.audio.mp3",
+    "prompt_text": "啊！應驗聖經嘅預言就係咧，耶穌就係童女懷孕生子。",
+    "duration": 6.0
+  },
+  {
+    "domain": "clone_zh",
+    "group": "clone_same",
+    "slot": 0,
+    "label": "zh clone flash20 natural",
+    "target_emotion": "Neutral",
+    "caption": "[SPEECH]: <d>[Chinese][Mandarin] 如果你想把节奏带得更自然，语速就不能刻意放慢，该连读的地方要顺滑过渡。</d>",
+    "ref_audio": "/mnt/data04/480634/public/0_DATA/1_AUDIO/LAION-Audio-300M/flash_20_voice_snippets_54/b0005/sample_205.audio.mp3",
+    "prompt_text": "那这样子就是在告诉他说：“啊，你要获取的注意力，只能透过有建设性的。”",
+    "duration": 6.0
+  },
+  {
+    "domain": "clone_zh",
+    "group": "clone_same",
+    "slot": 1,
+    "label": "zh clone male neutral",
+    "target_emotion": "Neutral",
+    "caption": "[SPEECH]: <d>[Chinese][Mandarin][Neutral] 下午三点我们在三楼会议室开个短会，把本周进度和下周计划核对一下。</d>",
+    "ref_audio": "/mnt/data04/480634/public/0_DATA/1_AUDIO/zhizhou_soul/private_chat_06_03/denoised_test_files/ffe45c31-be0d-409e-bd70-98b96db8a74a.wav",
+    "prompt_text": "啊，喜欢喝绿茶，没问题。我家里面冰箱还有，今年明前龙井，到时候给你带一个，一小罐，泡一跑喝，一喝。",
+    "duration": 6.0
+  },
+  {
+    "domain": "clone_en",
+    "group": "clone_same",
+    "slot": 2,
+    "label": "en clone male neutral",
+    "target_emotion": "Neutral",
+    "caption": "[SPEECH]: <d>[English][Neutral] Good evening everyone, welcome back to the studio. Tonight we have a very special story to share.</d>",
+    "ref_audio": "/mnt/data04/480634/public/0_DATA/1_AUDIO/SPEECH/hifitts-2/audio_44khz/16/1525/16_1525_fame_fortune_0910_librivox-fameandfortune_01_alger_46.flac",
+    "prompt_text": "Yes,\" said Dick, \"and I might have saved more if I'd begun sooner.\" \"How long has it taken you to save it up?\" \"About nine months.",
+    "duration": 7.0
+  },
+  {
+    "domain": "clone_en",
+    "group": "clone_same",
+    "slot": 3,
+    "label": "en clone spk2 neutral",
+    "target_emotion": "Neutral",
+    "caption": "[SPEECH]: <d>[English][Neutral] The library opens at nine every morning and offers quiet reading rooms on the second floor.</d>",
+    "ref_audio": "/mnt/data04/480634/public/0_DATA/1_AUDIO/SPEECH/hifitts-2/audio_44khz/19/6395/19_6395_history_england_1209_librivox-ecclesiasticalhistoryofengland_02_bede_26.flac",
+    "prompt_text": "Benedict had enriched it with many treasures which he brought with him from his travels.",
+    "duration": 6.0
+  },
+  {
+    "domain": "clone_zh",
+    "group": "clone_cross_emo",
+    "slot": 0,
+    "label": "zh clone male happy",
+    "target_emotion": "Happy",
+    "caption": "[SPEECH]: <d>[Chinese][Mandarin][Happy] 没问题，明天下午咱们老地方见，我把刚烘好的咖啡豆一起带过去！</d>",
+    "ref_audio": "/mnt/data04/480634/public/0_DATA/1_AUDIO/zhizhou_soul/private_chat_06_03/denoised_test_files/ffe45c31-be0d-409e-bd70-98b96db8a74a.wav",
+    "prompt_text": "啊，喜欢喝绿茶，没问题。我家里面冰箱还有，今年明前龙井，到时候给你带一个，一小罐，泡一跑喝，一喝。",
+    "duration": 6.0
+  },
+  {
+    "domain": "clone_en",
+    "group": "clone_cross_emo",
+    "slot": 1,
+    "label": "en clone cross-emo sad",
+    "target_emotion": "Sad",
+    "caption": "[SPEECH]: <d>[English][Sad][Style: sad and sighing] I waited by the station until the last train left, hoping you would still show up.</d>",
+    "ref_audio": "/mnt/data04/480634/public/0_DATA/1_AUDIO/SPEECH/hifitts-2/audio_44khz/16/1525/16_1525_fame_fortune_0910_librivox-fameandfortune_01_alger_46.flac",
+    "prompt_text": "Yes,\" said Dick, \"and I might have saved more if I'd begun sooner.\" \"How long has it taken you to save it up?\" \"About nine months.",
+    "duration": 6.0
+  },
+  {
+    "domain": "clone_cross",
+    "group": "clone_cross_lang",
+    "slot": 0,
+    "label": "cross-lingual zh ref to en",
+    "target_emotion": "Happy",
+    "caption": "[SPEECH]: <d>[English][Happy] Hey everyone, it is great to finally meet you all in person today!</d>",
+    "ref_audio": "/mnt/data04/480634/public/0_DATA/1_AUDIO/zhizhou_soul/private_chat_06_03/denoised_test_files/ffe45c31-be0d-409e-bd70-98b96db8a74a.wav",
+    "prompt_text": "啊，喜欢喝绿茶，没问题。我家里面冰箱还有，今年明前龙井，到时候给你带一个，一小罐，泡一跑喝，一喝。",
+    "duration": 5.0
+  },
+  {
+    "domain": "clone_cross",
+    "group": "clone_cross_lang",
+    "slot": 1,
+    "label": "cross-lingual en ref to zh",
+    "target_emotion": "Neutral",
+    "caption": "[SPEECH]: <d>[Chinese][Mandarin][Neutral] 欢迎大家来到今晚的直播间，接下来我们先看看最新的演示效果。</d>",
+    "ref_audio": "/mnt/data04/480634/public/0_DATA/1_AUDIO/SPEECH/hifitts-2/audio_44khz/16/1525/16_1525_fame_fortune_0910_librivox-fameandfortune_01_alger_46.flac",
+    "prompt_text": "Yes,\" said Dick, \"and I might have saved more if I'd begun sooner.\" \"How long has it taken you to save it up?\" \"About nine months.",
+    "duration": 6.0
+  },
+  {
+    "domain": "clone_robust",
+    "group": "clone_robust",
+    "slot": 0,
+    "label": "robust short 2s ref zh",
+    "target_emotion": "Neutral",
+    "caption": "[SPEECH]: <d>[Chinese][Mandarin][Neutral] 即使参考音频只有两秒多，声音的音色和咬字也应该保持清晰自然。</d>",
+    "ref_audio": "/mnt/data04/480634/public/0_DATA/1_AUDIO/zhizhou_soul/private_chat_06_03/denoised_test_files/48a516b7-17fc-4421-9026-452d9f8d8fbf.wav",
+    "prompt_text": "所以你抖音、抖音看过了吗？",
+    "duration": 6.0
+  },
+  {
+    "domain": "clone_robust",
+    "group": "clone_robust",
+    "slot": 1,
+    "label": "robust movie ref zh",
+    "target_emotion": "Neutral",
+    "caption": "[SPEECH]: <d>[Chinese][Mandarin][Neutral] 明天早上出发之前记得检查天气预报，山里早晚温差还是挺大的。</d>",
+    "ref_audio": "/mnt/data04/480634/public/0_DATA/1_AUDIO/TTS/ISCSLP2026-CoT-TTS/movie-en1/dialogue_segments/5b2ef861-3446-40ea-9224-ce3a13e9b236.flac",
+    "duration": 6.0
+  },
+  {
+    "domain": "clone_music",
+    "group": "clone_music",
+    "slot": 0,
+    "label": "music ref solo piano",
+    "caption": "[MUSIC]: <d>A virtuosic solo piano piece unfolds in a dramatic classical atmosphere, with rapid arpeggios, expressive phrasing, and clear resonant acoustics, no vocals.</d>",
+    "ref_audio": "/mnt/data04/480634/public/0_DATA/1_AUDIO/llp/data/music1_clip/20 - Rhapsody On A Theme Of Paganini, Op.43- Variation 19. A tempo vivace_slice_2.flac",
+    "duration": 10.0
+  },
+  {
+    "domain": "clone_sfx",
+    "group": "clone_sfx",
+    "slot": 0,
+    "label": "sfx ref rain thunder",
+    "caption": "This audio features steady rain pattering outdoors with a soft, distant low rumble of thunder in a calm natural environment.",
+    "ref_audio": "/mnt/data04/480634/public/0_DATA/1_AUDIO/FreeSound/train/212150_frame_100_110.flac",
+    "duration": 10.0
+  },
+  {
+    "domain": "emo_zh",
+    "group": "emo_text",
+    "slot": 0,
+    "label": "zh angry style",
+    "target_emotion": "Angry",
+    "caption": "[SPEECH]: <d>[Chinese][Mandarin][Angry][Style: 严厉质问] 我已经重复过三遍了，为什么还是没有人把这件事落实到位？</d>",
+    "duration": 6.0
+  },
+  {
+    "domain": "music",
+    "group": "antiforget_audio",
+    "slot": 0,
+    "label": "noref solo piano",
+    "caption": "[MUSIC]: <d>A virtuosic piano cascades in a dramatic atmosphere, weaving a complex musical tapestry. This solo piano piece, characteristic of late Romantic or early 20th-century classical music, features no vocals.",
+    "duration": 10.0
+  }
+]

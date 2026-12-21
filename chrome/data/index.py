@@ -27,6 +27,7 @@ import pyarrow as pa
 from omegaconf import OmegaConf
 
 from chrome.data.manifest import Columns, first_value, iter_rows, keep_check, manifest_stamp, plan_chunks
+from chrome.paths import canonical_path_key, resolve_path
 
 INDEX_VERSION = 1
 INDEX_FILE = "index.arrow"
@@ -90,6 +91,8 @@ class SourceSpec:
     # Reorders the train rows before max_records / max_hours cut them, so another seed keeps another random
     # subset. None: the path-hash order. The holdout split does not depend on it.
     sample_seed: int | None = None
+    # When True, take the tail of the sample_seed order (prioritizing rows dropped by a prior cap).
+    sample_reverse: bool = False
     # Shortest clip in seconds for this source; None: audio.min_seconds.
     min_seconds: int | None = None
     holdout_ppm: int = 500
@@ -121,6 +124,7 @@ class SourceSpec:
             max_records=None if merged.get("max_records") in (None, "") else int(merged["max_records"]),
             max_hours=_optional_float(merged.get("max_hours")),
             sample_seed=None if merged.get("sample_seed") in (None, "") else int(merged["sample_seed"]),
+            sample_reverse=bool(merged.get("sample_reverse", False)),
             min_seconds=None if merged.get("min_seconds") in (None, "") else int(merged["min_seconds"]),
             holdout_ppm=int(merged.get("holdout_ppm", 500)),
             include=_optional_str(merged.get("include")),
@@ -148,13 +152,26 @@ class SourceSpec:
         data.pop("task")
         data.pop("group")
         data.pop("min_seconds")
+        data["paths"] = tuple(canonical_path_key(p) for p in data["paths"])
         for key in ("include", "sidecar", "blobs", "max_hours"):
             if data[key] is None:
                 # Indexes built before these keys existed keep their fingerprint.
                 data.pop(key)
+        for key in ("sidecar", "blobs"):
+            if key in data:
+                data[key] = canonical_path_key(data[key])
         if data["sample_seed"] is None or (self.max_records is None and self.max_hours is None):
             # Without a cap every train row is kept whatever the order.
             data.pop("sample_seed")
+        if not data["sample_reverse"] or (self.max_records is None and self.max_hours is None):
+            # Keep fingerprints of existing indexes invariant when sample_reverse is unused or no cap applies.
+            data.pop("sample_reverse")
+        # Keep fingerprints of existing indexes invariant when optional ref/emotion columns are unused.
+        cols = data.get("columns")
+        if isinstance(cols, dict):
+            for opt_key in ("ref_audio", "ref_duration", "ref_start", "ref_end", "caption_emo", "caption_emo_style"):
+                if not cols.get(opt_key):
+                    cols.pop(opt_key, None)
         return data
 
     def stamps(self) -> list[tuple[str, int, int]]:
@@ -216,7 +233,8 @@ def length_policy(cfg, spec: SourceSpec | None = None) -> LengthPolicy:
 
 
 def path_key(path: str) -> int:
-    return int.from_bytes(hashlib.blake2b(path.encode("utf-8"), digest_size=8).digest(), "little")
+    canonical = canonical_path_key(path)
+    return int.from_bytes(hashlib.blake2b(canonical.encode("utf-8"), digest_size=8).digest(), "little")
 
 
 def sample_order(keys: np.ndarray, seed: int | None) -> np.ndarray:
@@ -231,13 +249,22 @@ def sample_order(keys: np.ndarray, seed: int | None) -> np.ndarray:
 
 
 def read_path_list(path: str | Path) -> set[str]:
-    """Paths from a preview-style JSON list (``audio`` field) or a text file (first tab field per line)."""
-    path = Path(path)
+    """Paths from a preview-style JSON list (``audio`` / ``ref_audio`` fields) or a text file (first tab field per line)."""
+    path = resolve_path(path)
     if not path.is_file():
         return set()
     if path.suffix == ".json":
         items = json.loads(path.read_text(encoding="utf-8"))
-        return {str(i["audio"] if isinstance(i, Mapping) else i) for i in items}
+        paths: set[str] = set()
+        for i in items:
+            if isinstance(i, Mapping):
+                for key in ("audio", "ref_audio"):
+                    val = i.get(key)
+                    if val:
+                        paths.add(str(val))
+            elif i:
+                paths.add(str(i))
+        return paths
     lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
     return {line.split("\t", 1)[0].strip() for line in lines if line.strip()}
 
@@ -249,6 +276,10 @@ def _paths_from(lists) -> set[str]:
     return found
 
 
+def _norm_stamps(stamps) -> list[list]:
+    return [[canonical_path_key(s[0]), int(s[1]), int(s[2])] for s in (stamps or [])]
+
+
 def config_fingerprint(spec: SourceSpec, cfg) -> str:
     data = cfg["data"]
     payload = {
@@ -256,8 +287,8 @@ def config_fingerprint(spec: SourceSpec, cfg) -> str:
         "source": spec.content(),
         "policy": asdict(length_policy(cfg, spec)),
         "max_text_tokens": int(data["max_text_tokens"]),
-        "tokenizer": str(data["tokenizer"]),
-        "exclude": sorted(_paths_from(data.get("exclude"))),
+        "tokenizer": canonical_path_key(str(data["tokenizer"])),
+        "exclude": sorted({canonical_path_key(p) for p in _paths_from(data.get("exclude"))}),
     }
     return hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest()[:16]
 
@@ -317,7 +348,21 @@ def _scan_chunk(job: dict) -> dict:
     # Rows that passed a keep range only because that field was missing (null, "" or NaN).
     keep_missing: Counter = Counter()
     scanned = 0
+    has_ref = bool(spec.columns.ref_audio)
+    has_ref_span = has_ref and bool(spec.columns.ref_start or spec.columns.ref_end)
+    has_emo = bool(spec.columns.caption_emo)
+    has_emo_style = bool(spec.columns.caption_emo_style)
     cols = {name: [] for name in ("path", "caption", "duration", "seconds", "sample_rate")}
+    if has_ref:
+        cols["ref_path"] = []
+        cols["ref_duration"] = []
+    if has_ref_span:
+        cols["ref_start"] = []
+        cols["ref_end"] = []
+    if has_emo:
+        cols["caption_emo"] = []
+    if has_emo_style:
+        cols["caption_emo_style"] = []
     for row in iter_rows(job["chunk"]):
         scanned += 1
         if row is None:
@@ -334,14 +379,15 @@ def _scan_chunk(job: dict) -> dict:
                 continue
             keep_missing.update(missing)
         path = str(path)
+        canonical = canonical_path_key(path)
         caption = str(first_value(row, spec.columns.caption) or "").strip()
         if not caption:
             drops["no_caption"] += 1
             continue
-        if path in exclude:
+        if canonical in exclude:
             drops["excluded"] += 1
             continue
-        if path in bad:
+        if canonical in bad:
             drops["bad_audio"] += 1
             continue
         duration = _number(first_value(row, spec.columns.duration), float)
@@ -359,24 +405,72 @@ def _scan_chunk(job: dict) -> dict:
         cols["duration"].append(duration)
         cols["seconds"].append(seconds)
         cols["sample_rate"].append(_number(first_value(row, spec.columns.sample_rate), int) or 0)
+        if has_ref:
+            raw_ref = first_value(row, spec.columns.ref_audio)
+            ref_path = str(raw_ref).strip() if raw_ref else ""
+            if ref_path and canonical_path_key(ref_path) in bad:
+                ref_path = ""
+            ref_dur = _number(first_value(row, spec.columns.ref_duration), float) if (ref_path and spec.columns.ref_duration) else None
+            if ref_path and (ref_dur is None or ref_dur <= 0):
+                ref_dur = probe_duration(ref_path) or 0.0
+            if not ref_path or (ref_dur or 0.0) <= 0:
+                ref_path, ref_dur = "", 0.0
+            cols["ref_path"].append(ref_path)
+            cols["ref_duration"].append(float(ref_dur))
+            if has_ref_span:
+                rs = _number(first_value(row, spec.columns.ref_start), float) if (ref_path and spec.columns.ref_start) else None
+                re_ = _number(first_value(row, spec.columns.ref_end), float) if (ref_path and spec.columns.ref_end) else None
+                if ref_path and rs is not None and re_ is not None and re_ > rs >= 0.0:
+                    rs_f = max(0.0, min(float(rs), float(ref_dur)))
+                    re_f = max(rs_f, min(float(re_), float(ref_dur)))
+                else:
+                    rs_f, re_f = 0.0, 0.0
+                cols["ref_start"].append(rs_f)
+                cols["ref_end"].append(re_f)
+        if has_emo:
+            emo_cap = str(first_value(row, spec.columns.caption_emo) or "").strip()
+            cols["caption_emo"].append((spec.caption_prefix + emo_cap) if emo_cap else "")
+        if has_emo_style:
+            style_cap = str(first_value(row, spec.columns.caption_emo_style) or "").strip()
+            cols["caption_emo_style"].append((spec.caption_prefix + style_cap) if style_cap else "")
 
     tokens = np.asarray(caption_lengths(_WORKER["tokenizer"], cols["caption"]), dtype=np.int32)
+    if has_emo:
+        emo_tokens = np.asarray(caption_lengths(_WORKER["tokenizer"], cols["caption_emo"]), dtype=np.int32)
+        tokens = np.maximum(tokens, emo_tokens)
+    if has_emo_style:
+        style_tokens = np.asarray(caption_lengths(_WORKER["tokenizer"], cols["caption_emo_style"]), dtype=np.int32)
+        tokens = np.maximum(tokens, style_tokens)
     fits = tokens <= job["max_text_tokens"]
     drops["caption_too_long"] += int((~fits).sum())
     keep = np.flatnonzero(fits)
-    table = pa.table(
-        {
-            "path": pa.array([cols["path"][i] for i in keep], pa.large_string()),
-            "caption": pa.array([cols["caption"][i] for i in keep], pa.large_string()),
-            "duration": pa.array(np.asarray(cols["duration"], np.float32)[keep]),
-            "seconds": pa.array(np.asarray(cols["seconds"], np.uint8)[keep]),
-            "sample_rate": pa.array(np.asarray(cols["sample_rate"], np.int32)[keep]),
-            "text_tokens": pa.array(tokens[keep]),
-            "key": pa.array(np.asarray([path_key(cols["path"][i]) for i in keep], np.uint64)),
-        },
-        schema=SCHEMA,
-    )
-    with pa.OSFile(job["dest"], "wb") as sink, pa.ipc.new_file(sink, SCHEMA) as writer:
+    fields = list(SCHEMA)
+    arrays = {
+        "path": pa.array([cols["path"][i] for i in keep], pa.large_string()),
+        "caption": pa.array([cols["caption"][i] for i in keep], pa.large_string()),
+        "duration": pa.array(np.asarray(cols["duration"], np.float32)[keep]),
+        "seconds": pa.array(np.asarray(cols["seconds"], np.uint8)[keep]),
+        "sample_rate": pa.array(np.asarray(cols["sample_rate"], np.int32)[keep]),
+        "text_tokens": pa.array(tokens[keep]),
+        "key": pa.array(np.asarray([path_key(cols["path"][i]) for i in keep], np.uint64)),
+    }
+    if has_ref:
+        fields.extend([pa.field("ref_path", pa.large_string()), pa.field("ref_duration", pa.float32())])
+        arrays["ref_path"] = pa.array([cols["ref_path"][i] for i in keep], pa.large_string())
+        arrays["ref_duration"] = pa.array(np.asarray(cols["ref_duration"], np.float32)[keep])
+    if has_ref_span:
+        fields.extend([pa.field("ref_start", pa.float32()), pa.field("ref_end", pa.float32())])
+        arrays["ref_start"] = pa.array(np.asarray(cols["ref_start"], np.float32)[keep])
+        arrays["ref_end"] = pa.array(np.asarray(cols["ref_end"], np.float32)[keep])
+    if has_emo:
+        fields.append(pa.field("caption_emo", pa.large_string()))
+        arrays["caption_emo"] = pa.array([cols["caption_emo"][i] for i in keep], pa.large_string())
+    if has_emo_style:
+        fields.append(pa.field("caption_emo_style", pa.large_string()))
+        arrays["caption_emo_style"] = pa.array([cols["caption_emo_style"][i] for i in keep], pa.large_string())
+    chunk_schema = pa.schema(fields)
+    table = pa.table(arrays, schema=chunk_schema)
+    with pa.OSFile(job["dest"], "wb") as sink, pa.ipc.new_file(sink, chunk_schema) as writer:
         writer.write_table(table)
     return {"scanned": scanned, "kept": table.num_rows, "drops": dict(drops), "keep_missing": dict(keep_missing)}
 
@@ -422,7 +516,7 @@ def build_source(spec: SourceSpec, cfg, workers: int, force: bool = False, log=p
     stamps = spec.stamps()
     if not force and meta_path.is_file():
         meta = json.loads(meta_path.read_text())
-        if meta.get("config_fingerprint") == config_fp and meta.get("manifests") == [list(s) for s in stamps]:
+        if meta.get("config_fingerprint") == config_fp and _norm_stamps(meta.get("manifests")) == _norm_stamps(stamps):
             log(f"[index] {spec.name}: up to date ({meta['train_rows']} train rows), skipped")
             return meta
 
@@ -444,8 +538,8 @@ def build_source(spec: SourceSpec, cfg, workers: int, force: bool = False, log=p
         }
         for i, chunk in enumerate(chunks)
     ]
-    exclude = _paths_from(data.get("exclude"))
-    bad = _paths_from([data["bad_list"], *(data.get("extra_bad_lists") or [])])
+    exclude = {canonical_path_key(p) for p in _paths_from(data.get("exclude"))}
+    bad = {canonical_path_key(p) for p in _paths_from([data["bad_list"], *(data.get("extra_bad_lists") or [])])}
     drops: Counter = Counter()
     keep_missing: Counter = Counter()
     scanned = kept = 0
@@ -482,6 +576,8 @@ def build_source(spec: SourceSpec, cfg, workers: int, force: bool = False, log=p
         # and raising one only adds rows.
         rows = np.flatnonzero(train)
         rows = rows[np.argsort(sample_order(keys[rows], spec.sample_seed), kind="stable")]
+        if spec.sample_reverse:
+            rows = rows[::-1]
         cut = rows.size
         if spec.max_records is not None and cut > spec.max_records:
             drops["max_records"] += cut - spec.max_records
@@ -548,6 +644,20 @@ class SourceIndex:
         self.seconds = table["seconds"].to_numpy()
         self.text_tokens = table["text_tokens"].to_numpy()
         self.holdout = table["holdout"].to_numpy(zero_copy_only=False)
+        self.has_ref = "ref_path" in table.column_names and "ref_duration" in table.column_names
+        self.ref_duration = table["ref_duration"].to_numpy() if self.has_ref else None
+        self.has_ref_span = self.has_ref and "ref_start" in table.column_names and "ref_end" in table.column_names
+        if self.has_ref_span:
+            self.ref_start = table["ref_start"].to_numpy()
+            self.ref_end = table["ref_end"].to_numpy()
+            span_len = self.ref_end - self.ref_start
+            self.ref_effective_duration = np.where(span_len > 1e-3, span_len, self.ref_duration)
+        else:
+            self.ref_start = None
+            self.ref_end = None
+            self.ref_effective_duration = self.ref_duration
+        self.has_caption_emo = "caption_emo" in table.column_names
+        self.has_caption_emo_style = "caption_emo_style" in table.column_names
 
     @property
     def name(self) -> str:
@@ -568,6 +678,28 @@ class SourceIndex:
         table = self.table
         return table["path"][index].as_py(), table["caption"][index].as_py(), float(table["duration"][index].as_py())
 
+    def ref_row(self, index: int) -> tuple[str, float]:
+        if not self.has_ref:
+            return "", 0.0
+        table = self.table
+        return table["ref_path"][index].as_py() or "", float(table["ref_duration"][index].as_py() or 0.0)
+
+    def ref_span(self, index: int) -> tuple[float, float]:
+        """Return ``(ref_start, ref_end)`` in seconds if a pure single-speaker span is indexed, else ``(0.0, 0.0)``."""
+        if not self.has_ref_span:
+            return 0.0, 0.0
+        rs = float(self.ref_start[index])
+        re_ = float(self.ref_end[index])
+        return (rs, re_) if re_ > rs >= 0.0 else (0.0, 0.0)
+
+    def caption_variants(self, index: int) -> tuple[str, str, str]:
+        """Return ``(plain, coarse_emo, emo_style)`` captions for row ``index``."""
+        table = self.table
+        plain = table["caption"][index].as_py() or ""
+        emo = (table["caption_emo"][index].as_py() or "") if self.has_caption_emo else ""
+        style = (table["caption_emo_style"][index].as_py() or "") if self.has_caption_emo_style else ""
+        return plain, emo, style
+
     def keys(self) -> np.ndarray:
         return self.table["key"].to_numpy()
 
@@ -584,5 +716,5 @@ def check_index(spec: SourceSpec, index: SourceIndex, cfg, log=print) -> None:
             f"index for source {spec.name!r} was built from a different config; "
             f"rerun: bash scripts/data/build_index.sh data.only=[{spec.name}]"
         )
-    if index.meta.get("manifests") != [list(s) for s in spec.stamps()]:
+    if _norm_stamps(index.meta.get("manifests")) != _norm_stamps(spec.stamps()):
         log(f"[data] warning: manifests of {spec.name!r} changed since the index was built")

@@ -17,7 +17,7 @@ from torch.utils.data import DataLoader
 
 from chrome.data.balance import LanguageBalance, run_budget
 from chrome.data.batch import collate_t2a
-from chrome.data.dataset import BadAudioList, T2ADataset
+from chrome.data.dataset import BadAudioList, EmotionCaptionConfig, RefAudioConfig, T2ADataset
 from chrome.data.index import SourceIndex, SourceSpec, check_index, mixture_weight, source_specs
 from chrome.data.sampler import FixedBatchSampler, MixtureBatchSampler, SourceStream, pack_in_order, sample_seed
 from chrome.data.silence import SilencePad, describe
@@ -39,9 +39,20 @@ def rows_per_second(spec: AudioSpec) -> int:
     return spec.rows_for_frames(spec.frames_for_seconds(1))
 
 
-def sample_cost(index: SourceIndex, spec: AudioSpec) -> np.ndarray:
-    """Packed DiT rows per index row: both ears' latent frames plus the caption tokens."""
-    return rows_per_second(spec) * index.seconds.astype(np.int32) + index.text_tokens.astype(np.int32)
+def sample_cost(index: SourceIndex, spec: AudioSpec, ref_audio: RefAudioConfig | None = None) -> np.ndarray:
+    """Packed DiT rows per index row: both ears' latent frames plus caption tokens (plus ref audio if enabled)."""
+    rps = rows_per_second(spec)
+    cost = rps * index.seconds.astype(np.int32) + index.text_tokens.astype(np.int32)
+    if ref_audio is not None and ref_audio.enabled and index.has_ref and index.ref_effective_duration is not None:
+        dur = index.ref_effective_duration.astype(np.float32)
+        valid = dur >= (ref_audio.min_seconds - 1e-3)
+        ref_sec = np.where(
+            valid,
+            np.clip(np.floor(dur + 1e-6), ref_audio.min_seconds, ref_audio.max_seconds),
+            0,
+        ).astype(np.int32)
+        cost = cost + rps * ref_sec
+    return cost
 
 
 def train_rows(index: SourceIndex, subset: int | None = None) -> np.ndarray:
@@ -53,7 +64,11 @@ def train_rows(index: SourceIndex, subset: int | None = None) -> np.ndarray:
 
 
 def train_streams(
-    specs: list[SourceSpec], indexes: list[SourceIndex], spec: AudioSpec, subset: int | None = None
+    specs: list[SourceSpec],
+    indexes: list[SourceIndex],
+    spec: AudioSpec,
+    subset: int | None = None,
+    ref_audio: RefAudioConfig | None = None,
 ) -> list[SourceStream]:
     tag = "" if subset is None else f":subset{subset}"
     streams = []
@@ -63,7 +78,7 @@ def train_streams(
             SourceStream(
                 name=s.name,
                 rows=rows,
-                cost=sample_cost(index, spec),
+                cost=sample_cost(index, spec, ref_audio=ref_audio),
                 weight=mixture_weight(s, len(rows)),
                 fingerprint=f"{index.meta['config_fingerprint']}:{len(index)}{tag}",
                 seconds=index.seconds,
@@ -91,7 +106,15 @@ def _worker_init(_: int) -> None:
     torch.set_num_threads(1)
 
 
-def _dataset(cfg, indexes, crop: str, cfg_drop: float, silence_pad: SilencePad | None = None) -> T2ADataset:
+def _dataset(
+    cfg,
+    indexes,
+    crop: str,
+    cfg_drop: float,
+    silence_pad: SilencePad | None = None,
+    ref_audio: RefAudioConfig | None = None,
+    emotion_caption: EmotionCaptionConfig | None = None,
+) -> T2ADataset:
     data = cfg["data"]
     return T2ADataset(
         indexes,
@@ -102,6 +125,8 @@ def _dataset(cfg, indexes, crop: str, cfg_drop: float, silence_pad: SilencePad |
         peak=data.get("peak"),
         crop=crop,
         silence_pad=silence_pad,
+        ref_audio=ref_audio,
+        emotion_caption=emotion_caption,
     )
 
 
@@ -126,8 +151,22 @@ def build_train_loader(
     subset = loader_cfg.get("subset")
     audio = AudioSpec.from_config(cfg)
     silence_pad = SilencePad.from_config(cfg, [s.task for s in specs], rows_per_second(audio))
+    ref_audio = RefAudioConfig.from_config(cfg, eval_mode=False)
+    emotion_caption = EmotionCaptionConfig.from_config(cfg, eval_mode=False)
     log("[data] " + describe(silence_pad, [s.name for s in specs]))
-    streams = train_streams(specs, indexes, audio, None if subset is None else int(subset))
+    if ref_audio is not None:
+        n_ref_src = sum(1 for idx in indexes if idx.has_ref)
+        log(
+            f"[data] ref_audio enabled ({n_ref_src}/{len(indexes)} sources, {ref_audio.min_seconds}-{ref_audio.max_seconds}s, "
+            f"both/text/ref/none={ref_audio.p_both:.2f}/{ref_audio.p_text_only:.2f}/{ref_audio.p_ref_only:.2f}/{ref_audio.p_drop_both:.2f})"
+        )
+    if emotion_caption is not None:
+        n_emo_src = sum(1 for idx in indexes if idx.has_caption_emo or idx.has_caption_emo_style)
+        log(
+            f"[data] emotion_caption enabled ({n_emo_src}/{len(indexes)} sources, "
+            f"plain/coarse/style={emotion_caption.p_plain:.2f}/{emotion_caption.p_coarse:.2f}/{emotion_caption.p_style:.2f})"
+        )
+    streams = train_streams(specs, indexes, audio, None if subset is None else int(subset), ref_audio=ref_audio)
     balance_streams(streams, specs, LanguageBalance.from_config(cfg), run_budget(cfg, world_size), log)
     sampler = MixtureBatchSampler(
         streams,
@@ -140,8 +179,15 @@ def build_train_loader(
     )
     if state is not None:
         sampler.load_state_dict(state, log)
-    dataset = _dataset(cfg, indexes, crop=str(loader_cfg["crop"]), cfg_drop=float(loader_cfg["cfg_drop"]),
-                       silence_pad=silence_pad)
+    dataset = _dataset(
+        cfg,
+        indexes,
+        crop=str(loader_cfg["crop"]),
+        cfg_drop=float(loader_cfg["cfg_drop"]),
+        silence_pad=silence_pad,
+        ref_audio=ref_audio,
+        emotion_caption=emotion_caption,
+    )
     loader = _loader(dataset, sampler, int(loader_cfg["num_workers"]), int(loader_cfg["prefetch_factor"]))
     return loader, sampler
 
@@ -263,11 +309,12 @@ def validation_batches(cfg, specs: list[SourceSpec], indexes: list[SourceIndex],
         chosen = [rows[:n] for rows, n in zip(chosen, clipped)]
 
     packed_by_source: list[list[list[tuple]]] = []
+    ref_audio = RefAudioConfig.from_config(cfg, eval_mode=True)
     for source, (spec, index, rows) in enumerate(zip(specs, indexes, chosen)):
         if rows.size == 0:
             packed_by_source.append([])
             continue
-        cost = sample_cost(index, audio)
+        cost = sample_cost(index, audio, ref_audio=ref_audio)
         items = [(source, int(r), sample_seed(seed, source, int(r))) for r in rows]
         packed_by_source.append(
             pack_in_order(
@@ -297,6 +344,13 @@ def build_val_loader(cfg, rank: int = 0, world_size: int = 1, log=print) -> Data
     """Fixed holdout clips: center windows, no caption dropout; the same set every time."""
     specs, indexes = open_sources(cfg, log)
     batches = validation_batches(cfg, specs, indexes, log=log)
-    dataset = _dataset(cfg, indexes, crop="center", cfg_drop=0.0)
+    dataset = _dataset(
+        cfg,
+        indexes,
+        crop="center",
+        cfg_drop=0.0,
+        ref_audio=RefAudioConfig.from_config(cfg, eval_mode=True),
+        emotion_caption=EmotionCaptionConfig.from_config(cfg, eval_mode=True),
+    )
     val = cfg["data"]["val"]
     return _loader(dataset, FixedBatchSampler(batches, rank, world_size), int(val["num_workers"]), 2)

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import torch
@@ -17,7 +17,7 @@ import torch.nn as nn
 
 from chrome.codec import load_h3_audio_vae
 from chrome.data.audio_io import save_audio
-from chrome.data.batch import encode_waves
+from chrome.data.batch import encode_optional_waves, encode_waves
 from chrome.data.index import source_specs
 from chrome.dit.layout import Layout, build_layout
 from chrome.dit.model import ChromeDiT
@@ -38,6 +38,7 @@ class T2AInputs:
     latents: list[torch.Tensor]  # [C, 32, T_i] whitened
     text_rows: torch.Tensor  # [Σ L_i, text_dim]
     sources: torch.Tensor  # [N] source index per sample
+    ref_latents: list[torch.Tensor | None] = field(default_factory=list)  # optional [C, 32, R_i] clean
 
 
 @torch.no_grad()
@@ -45,23 +46,46 @@ def encode_t2a(batch: dict, vae, text_encoder: TextEncoder, layout: Layout, devi
     """Loader batch → (T2AInputs, seconds per stage)."""
     t0 = time.perf_counter()
     latents = encode_waves(vae, batch["waves"], device, allow_tf32)
+    raw_refs = batch.get("ref_waves")
+    if layout.supports_ref and raw_refs is not None and any(w is not None for w in raw_refs):
+        ref_latents = encode_optional_waves(vae, raw_refs, device, allow_tf32)
+    else:
+        ref_latents = [None] * len(latents)
     t1 = time.perf_counter()
     texts = text_encoder.encode(batch["input_ids"])
     t2 = time.perf_counter()
-    seq = layout.pack([len(i) for i in batch["input_ids"]], [z.shape[-1] for z in latents], [z.shape[0] for z in latents])
-    inputs = T2AInputs(seq.to(device), latents, torch.cat(texts).to(device), batch["source"])
+    text_lens = [len(i) for i in batch["input_ids"]]
+    target_frames = [z.shape[-1] for z in latents]
+    channels = [z.shape[0] for z in latents]
+    if layout.supports_ref:
+        ref_frames = [0 if r is None else r.shape[-1] for r in ref_latents]
+        seq = layout.pack(text_lens, target_frames, channels, ref_frames=ref_frames)
+    else:
+        seq = layout.pack(text_lens, target_frames, channels)
+    inputs = T2AInputs(seq.to(device), latents, torch.cat(texts).to(device), batch["source"], ref_latents)
     return inputs, {"vae_s": t1 - t0, "text_s": t2 - t1, "pack_s": time.perf_counter() - t2}
 
 
 def t2a_flow_loss(
     dit, inputs: T2AInputs, sigma: torch.Tensor, generator: torch.Generator | None = None, reduction: str = "token"
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """Noise every clip at its own σ, predict v = ε − x0 on the audio rows. Returns (loss, per-sample loss)."""
+    """Noise every target clip at its own σ, keep clean ref latents unnoised, predict v = ε − x0 on target rows."""
     seq = inputs.seq
+    ref_latents = inputs.ref_latents if inputs.ref_latents else [None] * len(inputs.latents)
     noise = [torch.randn(z.shape, generator=generator, device=z.device, dtype=z.dtype) for z in inputs.latents]
     noisy = [add_noise(z, e, s) for z, e, s in zip(inputs.latents, noise, sigma.tolist())]
-    rows = torch.cat([pack_audio(x) for x in noisy])
-    target = torch.cat([pack_audio(velocity_target(z, e)) for z, e in zip(inputs.latents, noise)])
+    targets = [velocity_target(z, e) for z, e in zip(inputs.latents, noise)]
+    row_parts: list[torch.Tensor] = []
+    target_parts: list[torch.Tensor] = []
+    for x_t, v_t, z_ref in zip(noisy, targets, ref_latents):
+        if z_ref is not None:
+            ref_rows = pack_audio(z_ref)
+            row_parts.append(ref_rows)
+            target_parts.append(torch.zeros_like(ref_rows))
+        row_parts.append(pack_audio(x_t))
+        target_parts.append(pack_audio(v_t))
+    rows = torch.cat(row_parts)
+    target = torch.cat(target_parts)
     t_rows = seq.row_timesteps((1.0 - sigma).to(rows.device))
     pred, _ = dit(seq, rows, inputs.text_rows, t_rows)
     row_sample = seq.sample_index.index_select(0, seq.audio_pos)
@@ -160,18 +184,26 @@ class T2ATask(Task):
 
     # ------------------------------------------------------------ preview
 
-    def preview_items(self) -> list[tuple[str, str, int, int]]:
-        """(name, caption, seconds, seed): preview-set clips plus the first train rows (fitting check)."""
+    def preview_items(self) -> list[tuple[str, str, int, int, str | None, dict]]:
+        """(name, caption, seconds, seed, ref_audio, meta): preview-set clips plus first train rows."""
         p = self.cfg["preview"]
         lo, hi = int(self.spec.min_seconds), int(self.spec.max_seconds)
-        items = []
+        items: list[tuple[str, str, int, str | None, dict]] = []
         labels = set(p.get("labels") or [])
         if p.get("set"):
             for entry in json.loads(Path(p["set"]).read_text()):
                 if labels and entry["label"] not in labels:
                     continue
                 seconds = int(p["seconds"]) if p.get("seconds") else min(hi, max(lo, round(entry["duration"])))
-                items.append((f"preview_{entry['label'].replace(' ', '_')}", entry["caption"], seconds))
+                ref_audio = entry.get("ref_audio") or None
+                meta = {
+                    "label": entry.get("label", ""),
+                    "domain": entry.get("domain", ""),
+                    "group": entry.get("group") or entry.get("domain") or "",
+                    "prompt_text": entry.get("prompt_text") or "",
+                    "target_emotion": entry.get("target_emotion") or "",
+                }
+                items.append((f"preview_{entry['label'].replace(' ', '_')}", entry["caption"], seconds, ref_audio, meta))
         if self._train is not None and int(p.get("train_captions") or 0):
             loader, sampler = self._train
             indexes, streams = loader.dataset.indexes, sampler.streams
@@ -182,8 +214,20 @@ class T2ATask(Task):
                 row = int(stream.rows[(k // len(streams)) % len(stream.rows)])
                 index = indexes[k % len(streams)]
                 _, caption, _ = index.row(row)
-                items.append((f"train_{stream.name}_{row}", caption, int(index.seconds[row])))
-        return [(*item, int(p["seed"]) + i) for i, item in enumerate(items)]
+                ref_path, _ = index.ref_row(row)
+                meta = {"label": f"train_{stream.name}_{row}", "domain": stream.name, "group": "train_fit"}
+                items.append((f"train_{stream.name}_{row}", caption, int(index.seconds[row]), ref_path or None, meta))
+        ab_no_ref = bool(p.get("ab_no_ref")) and bool(self.layout.supports_ref)
+        out_items: list[tuple[str, str, int, int, str | None, dict]] = []
+        for i, (name, cap, sec, ref, meta) in enumerate(items):
+            seed = int(p["seed"]) + i
+            out_items.append((name, cap, sec, seed, ref, meta))
+            if ab_no_ref and ref:
+                ab_meta = dict(meta)
+                ab_meta["is_noref_ab"] = True
+                ab_meta["ab_pair"] = name
+                out_items.append((f"{name}__noref", cap, sec, seed, None, ab_meta))
+        return out_items
 
     def pipeline(self, model: ChromeDiT):
         from chrome.data.captions import load_caption_tokenizer
@@ -198,12 +242,68 @@ class T2ATask(Task):
     def preview(self, model, items, out_dir: Path, keep: int) -> None:
         if not items:
             return
+        from chrome.pipeline.t2a import _prepare_ref_wave
+
         p = self.cfg["preview"]
-        names, captions, seconds, seeds = zip(*items)
+        names, captions, seconds, seeds, refs, metas = [], [], [], [], [], []
+        for item in items:
+            names.append(item[0])
+            captions.append(item[1])
+            seconds.append(item[2])
+            seeds.append(item[3])
+            refs.append(item[4] if len(item) > 4 else None)
+            metas.append(dict(item[5]) if len(item) > 5 and isinstance(item[5], dict) else {})
+        ref_arg = refs if (self.layout.supports_ref and any(r is not None for r in refs)) else None
+        cfg_ref = p.get("cfg_ref")
+        cfg_scale_no_ref = p.get("cfg_scale_no_ref")
+        cfg_mode = str(p.get("cfg_mode", "ref_over_text"))
+        ref_max_s = int((self.cfg["data"]["loader"].get("ref_audio") or {}).get("max_seconds", 6))
         waves = self.pipeline(model).generate(
-            list(captions), list(seconds), int(p["steps"]), float(p["cfg_scale"]), batch=int(p["batch"]),
-            seeds=list(seeds), sampler=str(p.get("sampler", "euler")),
+            captions, seconds, int(p["steps"]), float(p["cfg_scale"]), batch=int(p["batch"]),
+            seeds=seeds, sampler=str(p.get("sampler", "euler")),
+            ref_audios=ref_arg, cfg_ref=None if cfg_ref is None else float(cfg_ref),
+            ref_max_seconds=ref_max_s, cfg_mode=cfg_mode,
+            cfg_scale_no_ref=None if cfg_scale_no_ref is None else float(cfg_scale_no_ref),
         )
-        for name, caption, wave in list(zip(names, captions, waves))[:keep]:
+        ref_dir = out_dir.parent / "ref"
+        has_refs = ref_arg is not None
+        if has_refs:
+            ref_dir.mkdir(parents=True, exist_ok=True)
+        for name, caption, sec, seed, ref_path, meta, wave in list(
+            zip(names, captions, seconds, seeds, refs, metas, waves)
+        )[:keep]:
             save_audio(out_dir / f"{name}.wav", wave, self.spec.sample_rate)
-            (out_dir / f"{name}.txt").write_text(caption + "\n")
+            # Keep <name>.txt strictly caption-only on primary clips so chrome.eval.asr_preview parses them unchanged.
+            if not meta.get("is_noref_ab"):
+                (out_dir / f"{name}.txt").write_text(caption + "\n")
+            ref_rel = None
+            if has_refs and ref_path:
+                ref_dst = ref_dir / f"ref_{name}.wav"
+                if not ref_dst.is_file():
+                    ref_wave = _prepare_ref_wave(ref_path, self.spec, max_seconds=ref_max_s)
+                    save_audio(ref_dst, ref_wave, self.spec.sample_rate)
+                ref_rel = f"../ref/ref_{name}.wav"
+            row = {
+                "name": name,
+                "label": meta.get("label", name),
+                "domain": meta.get("domain", ""),
+                "group": meta.get("group", ""),
+                "caption": caption,
+                "seconds": int(sec),
+                "seed": int(seed),
+                "ref_audio": ref_path,
+                "ref_wav": ref_rel,
+                "prompt_text": meta.get("prompt_text", ""),
+                "target_emotion": meta.get("target_emotion", ""),
+                "is_noref_ab": bool(meta.get("is_noref_ab")),
+                "ab_pair": meta.get("ab_pair", ""),
+                "cfg_scale": float(cfg_scale_no_ref) if (ref_path is None and cfg_scale_no_ref is not None) else float(p["cfg_scale"]),
+                "cfg_ref": None if (cfg_ref is None or ref_path is None) else float(cfg_ref),
+                "cfg_scale_no_ref": None if cfg_scale_no_ref is None else float(cfg_scale_no_ref),
+                "cfg_mode": cfg_mode,
+                "ref_max_seconds": ref_max_s,
+            }
+            # Per-clip sidecar avoids 8-rank race conditions overwriting a single shared preview_meta.json.
+            (out_dir / f"{name}.meta.json").write_text(
+                json.dumps(row, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+            )

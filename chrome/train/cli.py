@@ -62,8 +62,10 @@ def resolve_infer_source(run_dir: str | None, ckpt: str | None) -> tuple[Path, s
     raise SystemExit("pass a run dir or --ckpt")
 
 
-def _prompts(cfg, spec, captions: list[str] | None = None, name: str | None = None) -> list[tuple[str, str, int]]:
-    """infer.prompts / infer.prompt_file / --text → (name, caption, seconds) clamped to the run's length range."""
+def _prompts(
+    cfg, spec, captions: list[str] | None = None, name: str | None = None, ref_audios: list[str] | None = None
+) -> list[tuple[str, str, int, str | None]]:
+    """infer.prompts / infer.prompt_file / --text → (name, caption, seconds, ref_audio) clamped to the run's range."""
     infer = cfg["infer"]
     if captions:
         entries = list(captions)
@@ -75,6 +77,9 @@ def _prompts(cfg, spec, captions: list[str] | None = None, name: str | None = No
     if not entries:
         raise SystemExit("no prompts: --text, infer.prompts=[...], or infer.prompt_file=...")
     lo, hi = int(spec.min_seconds), int(spec.max_seconds)
+    cli_refs = list(ref_audios or [])
+    if cli_refs and len(cli_refs) not in (1, len(entries)):
+        raise SystemExit(f"--ref-audio count ({len(cli_refs)}) must be 1 or match prompts ({len(entries)})")
     items = []
     for i, entry in enumerate(entries):
         if isinstance(entry, str):
@@ -92,7 +97,10 @@ def _prompts(cfg, spec, captions: list[str] | None = None, name: str | None = No
                 label = _slug(entry["caption"], f"{i:03d}")
             else:
                 label = f"{i:03d}"
-        items.append((str(label).replace(" ", "_").replace("/", "_"), entry["caption"], seconds))
+        ref = entry.get("ref_audio") or None
+        if cli_refs:
+            ref = cli_refs[0] if len(cli_refs) == 1 else cli_refs[i]
+        items.append((str(label).replace(" ", "_").replace("/", "_"), entry["caption"], seconds, ref))
     return items
 
 
@@ -106,6 +114,12 @@ def _infer_overrides(args) -> list[str]:
         extra.append(f"infer.steps={args.steps}")
     if args.cfg_scale is not None:
         extra.append(f"infer.cfg_scale={args.cfg_scale}")
+    if getattr(args, "cfg_ref", None) is not None:
+        extra.append(f"infer.cfg_ref={args.cfg_ref}")
+    if getattr(args, "cfg_scale_no_ref", None) is not None:
+        extra.append(f"infer.cfg_scale_no_ref={args.cfg_scale_no_ref}")
+    if getattr(args, "cfg_mode", None) is not None:
+        extra.append(f"infer.cfg_mode={args.cfg_mode}")
     if args.seed is not None:
         extra.append(f"infer.seed={args.seed}")
     if args.sampler:
@@ -139,12 +153,23 @@ def cmd_infer(args) -> int:
     pipe = T2APipeline.from_run(run_dir, which, weights, device, overrides)
     out_arg = Path(args.out) if args.out else None
     name = args.name or (out_arg.stem if out_arg is not None and out_arg.suffix == ".wav" else None)
-    items = _prompts(cfg, pipe.spec, captions=list(args.text) if args.text else None, name=name)
-    names, captions, seconds = zip(*items)
+    items = _prompts(
+        cfg, pipe.spec, captions=list(args.text) if args.text else None, name=name,
+        ref_audios=list(args.ref_audio) if getattr(args, "ref_audio", None) else None,
+    )
+    names, captions, seconds, refs = zip(*items)
+    ref_arg = list(refs) if any(r is not None for r in refs) else None
+    cfg_ref = infer.get("cfg_ref")
+    cfg_scale_no_ref = infer.get("cfg_scale_no_ref")
+    cfg_mode = str(infer.get("cfg_mode", "ref_over_text"))
+    ref_max_s = int((cfg["data"]["loader"].get("ref_audio") or {}).get("max_seconds", 6))
     started = time.perf_counter()
     waves = pipe.generate(
         list(captions), list(seconds), int(infer["steps"]), float(infer["cfg_scale"]), int(infer["seed"]),
         batch=int(infer["batch"]), sampler=str(infer.get("sampler", "euler")),
+        ref_audios=ref_arg, cfg_ref=None if cfg_ref is None else float(cfg_ref),
+        ref_max_seconds=ref_max_s, cfg_mode=cfg_mode,
+        cfg_scale_no_ref=None if cfg_scale_no_ref is None else float(cfg_scale_no_ref),
     )
     out = Path(infer["output_dir"]) if infer.get("output_dir") else run_dir / "infer"
     for name, caption, wave in zip(names, captions, waves):
@@ -294,6 +319,12 @@ def main(argv=None) -> int:
     p.add_argument("--seconds", type=float, default=None, help="clip length; clamped to the run's min/max")
     p.add_argument("--steps", type=int, default=None, help="ODE steps (default 50)")
     p.add_argument("--cfg", "--cfg-scale", dest="cfg_scale", type=float, default=None, help="CFG scale (default 4.0)")
+    p.add_argument("--cfg-ref", dest="cfg_ref", type=float, default=None, help="decoupled ref-audio CFG scale")
+    p.add_argument("--cfg-no-ref", dest="cfg_scale_no_ref", type=float, default=None,
+                   help="stronger text-only CFG scale for items without --ref-audio")
+    p.add_argument("--cfg-mode", dest="cfg_mode", choices=["ref_over_text", "text_over_ref", "joint"], default=None,
+                   help="3N decoupled CFG pivot (default: ref_over_text)")
+    p.add_argument("--ref-audio", action="append", default=None, help="reference audio path (repeat per prompt, or 1 shared)")
     p.add_argument("--seed", type=int, default=None)
     p.add_argument("--sampler", default=None, help="euler")
     p.add_argument("--weights", choices=["ema", "model"], default=None)

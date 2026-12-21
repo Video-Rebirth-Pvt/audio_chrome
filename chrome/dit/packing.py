@@ -70,6 +70,37 @@ def t2a_segments(text_len: int, frames: int, w_values: list[float]) -> list[Segm
     return [text_segment(text_len), audio_segment(frames, w_values, t0=float(text_len))]
 
 
+def t2a_ref_segments(
+    text_len: int,
+    frames: int,
+    ref_frames: int,
+    w_values: list[float],
+    ref_pos: str = "negative",
+    ref_gap: int = 64,
+) -> list[Segment]:
+    """T2A sample with an optional clean reference audio segment (target=False, clean=True).
+
+    When ``ref_frames <= 0``, degrades identically to ``t2a_segments``.
+    - ``negative``: ref sits at t ∈ [-ref_frames, -1], keeping text at [0, L-1] and target at [L, L+T-1].
+    - ``gap``: text [0, L-1], ref [L, L+R-1], gap of ``ref_gap`` frames, target [L+R+gap, ...].
+    """
+    if ref_frames <= 0:
+        return t2a_segments(text_len, frames, w_values)
+    if ref_pos == "negative":
+        return [
+            audio_segment(ref_frames, w_values, t0=-float(ref_frames), target=False, clean=True),
+            text_segment(text_len, t0=0.0),
+            audio_segment(frames, w_values, t0=float(text_len), target=True, clean=False),
+        ]
+    if ref_pos == "gap":
+        return [
+            text_segment(text_len, t0=0.0),
+            audio_segment(ref_frames, w_values, t0=float(text_len), target=False, clean=True),
+            audio_segment(frames, w_values, t0=float(text_len + ref_frames + ref_gap), target=True, clean=False),
+        ]
+    raise ValueError(f"unknown ref_pos {ref_pos!r}; expected 'negative' or 'gap'")
+
+
 @dataclass
 class PackedSequence:
     seq_len: int
@@ -89,6 +120,7 @@ class PackedSequence:
     audio_target: torch.Tensor  # [Na] bool
     audio_counts: list[int] = field(default_factory=list)  # audio rows per sample
     text_counts: list[int] = field(default_factory=list)
+    audio_target_counts: list[int] = field(default_factory=list)  # target audio rows per sample
 
     def to(self, device) -> "PackedSequence":
         moved = {
@@ -105,12 +137,18 @@ class PackedSequence:
     def split_audio(self, rows: torch.Tensor) -> list[torch.Tensor]:
         return list(rows.split(self.audio_counts, dim=0))
 
+    def split_target_audio(self, rows: torch.Tensor) -> list[torch.Tensor]:
+        """Extract only target audio rows (excluding clean ref rows) and split per sample."""
+        if self.audio_target.all():
+            return self.split_audio(rows)
+        return list(rows[self.audio_target].split(self.audio_target_counts, dim=0))
+
 
 def pack(samples: list[list[Segment]], align: int = SEQ_ALIGN) -> PackedSequence:
     tags, positions, sample_index, clean, audio_target = [], [], [], [], []
-    lengths, audio_counts, text_counts = [], [], []
+    lengths, audio_counts, text_counts, audio_target_counts = [], [], [], []
     for i, segments in enumerate(samples):
-        length = audio = text = 0
+        length = audio = audio_tgt = text = 0
         for seg in segments:
             tags.append(torch.full((seg.rows,), int(seg.modality), dtype=torch.long))
             positions.append(seg.positions.to(torch.float64))
@@ -119,6 +157,8 @@ def pack(samples: list[list[Segment]], align: int = SEQ_ALIGN) -> PackedSequence
             if seg.modality == Modality.AUDIO:
                 audio_target.append(torch.full((seg.rows,), seg.target, dtype=torch.bool))
                 audio += seg.rows
+                if seg.target:
+                    audio_tgt += seg.rows
             elif seg.modality == Modality.TEXT:
                 text += seg.rows
             length += seg.rows
@@ -127,6 +167,7 @@ def pack(samples: list[list[Segment]], align: int = SEQ_ALIGN) -> PackedSequence
         lengths.append(length)
         audio_counts.append(audio)
         text_counts.append(text)
+        audio_target_counts.append(audio_tgt)
     used = sum(lengths)
     seq_len = -(-used // align) * align
     pad = seq_len - used
@@ -158,4 +199,5 @@ def pack(samples: list[list[Segment]], align: int = SEQ_ALIGN) -> PackedSequence
         audio_target=torch.cat(audio_target) if audio_target else torch.zeros(0, dtype=torch.bool),
         audio_counts=audio_counts,
         text_counts=text_counts,
+        audio_target_counts=audio_target_counts,
     )
